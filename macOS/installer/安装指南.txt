@@ -1,0 +1,36 @@
+Inko  ·  Mac 安装指南
+
+一、安装
+
+把窗口里的 Inko 拖到「应用程序」（Applications）文件夹。
+复制完成后，从「应用程序」打开 Inko。不要直接在安装窗口里运行。
+
+二、如果首次打开时看到 “Apple could not verify…”
+
+Inko 使用本地签名，尚未经过 Apple 公证。请确认安装包来自
+https://github.com/Eamon-fox/Inko/releases 并核对该版本的 SHA256SUMS.txt。
+只有在你信任这个版本时，才继续以下步骤。
+
+1. 在提示框中点「完成」（Done）。
+2. 打开「系统设置」→「隐私与安全性」（Privacy & Security），向下滚动。
+3. 找到 Inko，点「仍要打开」（Open Anyway），然后按提示确认。
+
+如果没看到「仍要打开」，请从「应用程序」再打开一次 Inko，然后回到系统设置查看。
+无需关闭 Mac 的安全保护。若系统明确提示应用会损坏电脑，请停止安装。
+
+Apple 官方说明  https://support.apple.com/zh-cn/102445
+
+三、第一次口述
+
+没有 API Key？打开阿里云百炼北京地域的密钥管理页。
+https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key
+
+登录后点「创建 API Key」，创建成功时立即复制完整密钥，回到 Inko 粘贴并保存。
+请勿分享密钥或包含密钥的截图。详细步骤见 https://help.aliyun.com/zh/model-studio/get-api-key
+
+在「开始使用 Inko」里允许麦克风和辅助功能。
+语音会发送到百炼识别，按量计费。「测试按键」不会录音。
+
+按一下 Fn 开始说话，点好输入位置，再按一下 Fn 就能写入。
+如果 Fn 会切换输入法或弹出表情，打开「使用诊断」，点「改用右 Option」。
+如果辅助功能已开启却仍不可用，按「使用诊断」里的提示重新添加当前应用。

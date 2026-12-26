@@ -34,3 +34,16 @@ bash macOS/build.sh --stage
 - 音频实时发送给千问。个人设置及加密历史在本机，密钥由钥匙串管理。共享仓库不携带个人词典和密钥。
 
 `check_session.py --check` 检查的是已安装的应用，会访问本机钥匙串。常规仓库回归不需要运行它。云端测试会上传音频并可能产生费用。
+
+## 制作带安装指南的 DMG
+
+在仓库根目录执行。仅打包时需要 dmgbuild，安装 Inko 的用户无需安装 Python。
+
+```sh
+bash macOS/build.sh --stage
+python3 -m venv .venv-dmg
+.venv-dmg/bin/python -m pip install dmgbuild==2.0.0
+.venv-dmg/bin/python macOS/installer/package.py
+```
+
+输出位于 `macOS/build/`。只改安装说明时，可以传入 `--app` 和经过校验的同版本 Inko.app 路径，保持原签名及程序内容。脚本会只读挂载镜像，检查程序内容、签名、应用程序链接、文字指南和访达图标位置。发布前双击 DMG 检查窗口，确保开启显示隐藏文件时也能阅读所有步骤，并同步更新 SHA256SUMS.txt。
