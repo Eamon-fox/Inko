@@ -73,14 +73,14 @@ def build(token, word=False):
     # Keep recognition text out of notification previews. Do not re-read the clipboard.
     add(
         "notification",
-        WFNotificationActionTitle="声笺 · 已复制",
+        WFNotificationActionTitle="Inko · 已复制",
         WFNotificationActionBody="现在可以粘贴了",
         WFNotificationActionSound=False,
     )
     add("conditional", GroupingIdentifier=group, WFControlFlowMode=1)
     add(
         "alert",
-        WFAlertActionTitle="声笺",
+        WFAlertActionTitle="Inko",
         WFAlertActionMessage="未收到文字，剪贴板已保留。请检查录音和网络再试。",
         WFAlertActionCancelButtonShown=False,
     )
@@ -96,7 +96,7 @@ def build(token, word=False):
             WFGetDictionaryValueType="Value", WFDictionaryKey=string("message"))
         add("showresult", Text=out(actions[-1]["WFWorkflowActionParameters"]["UUID"], "Dictionary Value"))
     workflow = {
-        "WFWorkflowName": "声笺加词" if word else "声笺",
+        "WFWorkflowName": "Inko 加词" if word else "Inko",
         "WFWorkflowClientVersion": "2600.0",
         "WFWorkflowMinimumClientVersion": 1113,
         "WFWorkflowMinimumClientVersionString": "1113",

@@ -3,8 +3,8 @@
 已克隆过的电脑直接进入现有仓库，按[首页](../README.md)同步。新电脑需要 Git、GitHub 仓库读取权限和已配置的 SSH 密钥。首次克隆运行以下命令。
 
 ```sh
-git clone git@github.com:Eamon-fox/VoiceInk.git
-cd VoiceInk
+git clone git@github.com:Eamon-fox/Inko.git
+cd Inko
 ```
 
 以下命令均从仓库根目录执行。构建与离线测试不要求提供听写密钥。首次下载依赖需要网络。
@@ -18,7 +18,7 @@ python3 tools/check.py
 bash macOS/build.sh --stage
 ```
 
-输出为 `macOS/build/声笺.app`。**保留 `--stage`**，省略时脚本会覆盖用户应用目录中的声笺。签名、权限和 Fn 键设置见 [macOS 说明](../macOS/README.md)。
+输出为 `macOS/build/Inko.app`。**保留 `--stage`**，省略时脚本会覆盖用户应用目录中的 Inko。签名、权限和 Fn 键设置见 [macOS 说明](../macOS/README.md)。
 
 ## Windows
 

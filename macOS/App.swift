@@ -53,7 +53,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
       contentRect: NSRect(x: 0, y: 0, width: 784, height: 522),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
-    window.title = "声笺"
+    window.title = "Inko"
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.isReleasedWhenClosed = false
@@ -164,16 +164,16 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     let icon = NSImage(
       systemSymbolName: phase == .listening
         ? "record.circle.fill" : phase == .busy ? "ellipsis.circle" : "waveform.circle",
-      accessibilityDescription: "声笺")
+      accessibilityDescription: "Inko")
     icon?.isTemplate = true
     item.button?.image = icon
-    item.button?.toolTip = "声笺 · " + keyName + " 口述"
+    item.button?.toolTip = "Inko · " + keyName + " 口述"
   }
   @objc func clicked() {
     if NSApp.currentEvent?.type == .rightMouseUp {
       let m = NSMenu()
       for (s, a) in [
-        ("打开声笺", #selector(openWindow)), ("设置", #selector(settings)), ("退出声笺", #selector(quit)),
+        ("打开 Inko", #selector(openWindow)), ("设置", #selector(settings)), ("退出 Inko", #selector(quit)),
       ] {
         let i = m.addItem(withTitle: s, action: a, keyEquivalent: "")
         i.target = self
@@ -227,7 +227,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
         try SMAppService.mainApp.unregister()
       }
       login = SMAppService.mainApp.status == .enabled
-      message = SMAppService.mainApp.status == .requiresApproval ? "请在系统登录项中允许声笺" : "设置已保存"
+      message = SMAppService.mainApp.status == .requiresApproval ? "请在系统登录项中允许 Inko" : "设置已保存"
     } catch { message = "请检查系统登录项" }
   }
   func saveWords(_ list: [String]) {
@@ -410,7 +410,7 @@ struct Home: View {
           Image(systemName: "waveform").font(.system(size: 18, weight: .bold)).foregroundStyle(
             .white
           ).frame(width: 34, height: 34).background(accent, in: RoundedRectangle(cornerRadius: 11))
-          Text("声笺").font(.system(size: 20, weight: .semibold))
+          Text("Inko").font(.system(size: 20, weight: .semibold))
         }.padding(.bottom, 22)
         ForEach(0..<4, id: \.self) { i in
           Button {
@@ -432,7 +432,7 @@ struct Home: View {
         Spacer()
         Label(d.ready ? "千问 3.1 已就绪" : "等待配置", systemImage: "circle.fill").font(.caption)
           .foregroundStyle(d.ready ? Color.green : accent)
-        Button("退出声笺", action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
+        Button("退出 Inko", action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
           .top, 8)
       }.padding(18).padding(.top, 25).frame(width: 168).background(.thinMaterial)
       Divider()
@@ -603,7 +603,7 @@ struct Home: View {
           if !enabled { d.watcher.cancel(); d.prompt.hide(); d.pending.removeAll() }
         }))
         Text("成功写入后在本机匹配词典，供后续口述参考。新词经你确认才加入。").font(.caption).foregroundStyle(.secondary)
-        Toggle("登录 Mac 时启动声笺", isOn: Binding(get: { d.login }, set: d.setLogin))
+        Toggle("登录 Mac 时启动 Inko", isOn: Binding(get: { d.login }, set: d.setLogin))
         Text("语音实时发送至百炼，历史仅在此 Mac 加密保存。不会自动发送消息。").font(.caption).foregroundStyle(.secondary)
       }.padding(3)
     }

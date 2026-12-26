@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>VoiceInk</string>
+<key>CFBundleExecutable</key><string>Inko</string>
 <key>CFBundleIdentifier</key><string>local.voiceink.mac</string>
-<key>CFBundleName</key><string>声笺</string>
-<key>CFBundleDisplayName</key><string>声笺</string>
-<key>CFBundleIconFile</key><string>VoiceInk.icns</string>
+<key>CFBundleName</key><string>Inko</string>
+<key>CFBundleDisplayName</key><string>Inko</string>
+<key>CFBundleIconFile</key><string>Inko.icns</string>
 <key>CFBundleVersion</key><string>7</string>
 <key>CFBundleShortVersionString</key><string>0.5.2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>声笺仅在你启动口述时录音，把音频实时发送给千问生成文字。</string>
+<key>NSMicrophoneUsageDescription</key><string>Inko 仅在你启动口述时录音，把音频实时发送给千问生成文字。</string>
 </dict></plist>

@@ -3,8 +3,8 @@ using System.IO;
 using System.Diagnostics;
 using System.Windows.Forms;
 using System.Reflection;
-[assembly: AssemblyTitle("声笺")]
-[assembly: AssemblyProduct("Voice Ink")]
+[assembly: AssemblyTitle("Inko")]
+[assembly: AssemblyProduct("Inko")]
 [assembly: AssemblyVersion("0.5.2.0")]
 [assembly: AssemblyFileVersion("0.5.2.0")]
 class Launcher {
@@ -25,13 +25,13 @@ class Launcher {
             using(var proc=Process.Start(p)) {
                 if(check) return proc.WaitForExit(20000) ? proc.ExitCode : 2;
                 if(proc.WaitForExit(4000) && proc.ExitCode!=0) {
-                    MessageBox.Show("启动失败。请检查本机的 Miniconda 运行环境。","声笺");
+                    MessageBox.Show("启动失败。请检查本机的 Miniconda 运行环境。","Inko");
                     return 1;
                 }
                 return 0;
             }
         } catch(Exception ex) {
-            if (!check) MessageBox.Show(ex.Message,"声笺");
+            if (!check) MessageBox.Show(ex.Message,"Inko");
             return 1;
         }
     }

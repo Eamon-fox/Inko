@@ -17,9 +17,9 @@ a = QApplication(["WebEditor", "--force-renderer-accessibility"])
 v = QWebEngineView()
 v.setWindowFlags(Qt.WindowStaysOnTopHint)
 v.setGeometry(30, 60, 700, 280)
-v.setWindowTitle("声笺 · 独立输入测试")
+v.setWindowTitle("Inko · 独立输入测试")
 v.setHtml(
-    '<meta charset="utf-8"><body style="padding:12px">声笺 · Chromium 输入验证<div id="edit" style="height:112px;border:1px solid #999" contenteditable="true"></div><textarea id="ta"></textarea><input id="pw" type="password"/></body>'
+    '<meta charset="utf-8"><body style="padding:12px">Inko · Chromium 输入验证<div id="edit" style="height:112px;border:1px solid #999" contenteditable="true"></div><textarea id="ta"></textarea><input id="pw" type="password"/></body>'
 )
 v.show()
 v.raise_()
@@ -55,7 +55,7 @@ for node in ("edit", "ta", "pw"):
         assert t is None
         continue
     assert t and t[0] == h
-    text = "声笺 · 中文 52 English"
+    text = "Inko · 中文 52 English"
     original = app.snapshot_clipboard()
     assert original is not None, "could not preserve existing clipboard"
     before = app.field_text(t)

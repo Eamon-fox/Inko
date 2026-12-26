@@ -1,5 +1,5 @@
 [Unit]
-Description=VoiceInk iPhone dictation relay
+Description=Inko iPhone dictation relay
 After=network.target
 
 [Service]

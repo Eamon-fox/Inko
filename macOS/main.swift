@@ -17,8 +17,8 @@ func checkBoard() {
   two.setString("second",forType:.string)
   p.clearContents()
   precondition(p.writeObjects([one,two]))
-  let x = Clipboard("声笺\n长文字",preserving:true,board:p)!
-  precondition(p.string(forType:.string)=="声笺\n长文字")
+  let x = Clipboard("Inko\n长文字",preserving:true,board:p)!
+  precondition(p.string(forType:.string)=="Inko\n长文字")
   precondition(x.restore())
   precondition(p.pasteboardItems?.count==2)
   precondition(p.pasteboardItems?[0].data(forType:.init("local.test.binary"))==Data([0,128,255]))
