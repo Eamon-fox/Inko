@@ -10,7 +10,7 @@
 .\windows\verify.ps1 -Package
 ```
 
-运行环境准备及使用已有本机依赖的方法见[构建说明](../docs/installation.md)。安装器生成在 `windows/release/`。请勿在验证时运行安装器。首次启动、连接与试写由 `test_ui.py` 离屏验证。仅在单独安排的交互测试中运行 `test_web.py` 或 `test_stop_windows.py`，这些测试会操作前台窗口。不要在操作其他应用时运行。
+运行环境准备及使用已有本机依赖的方法见[构建说明](../docs/installation.md)。安装器生成在 `windows/release/`。请勿在验证时运行安装器。首次启动、连接与试写由 `test_ui.py` 离屏验证。仅在单独安排的交互测试中运行 `test_web.py`、`test_right_alt_interactive.py` 或 `test_stop_windows.py`，这些测试会操作前台窗口。先从托盘退出正式版和开发版，避免重复响应口述键。不要在操作其他应用时运行。
 
 ## 使用
 

@@ -26,7 +26,7 @@ try {
         & .\fixtures.ps1
         if (!(Test-Path .\samples\1.wav)) { throw 'No synthetic speech fixture.' }
     }
-    & $Python -E -B -X utf8 -m unittest test_core test_message test_hotwords test_edit_tracking test_delivery test_ui
+    & $Python -E -B -X utf8 -m unittest test_core test_message test_hotwords test_edit_tracking test_delivery test_ui test_right_alt
     if ($LASTEXITCODE) { throw 'Windows regression failed.' }
     if ($Package) {
         & .\package-local.ps1

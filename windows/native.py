@@ -1,6 +1,7 @@
 """Windows hotkeys and text insertion. Only the selected target may receive input."""
 
 import ctypes as c
+import threading
 from ctypes import wintypes as wt
 import win32gui, win32api, win32con
 import comtypes.client
@@ -129,13 +130,122 @@ def paste(target, revision):
 KEYS = {"右 Alt": 0xA5, "右 Ctrl": 0xA3, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F7": 0x76}
 
 
+# Deliver a bare right Alt only to Inko. Letting it reach the foreground app
+# can activate a menu and remove the caret before we capture the stop target.
+RIGHT_ALT = KEYS["右 Alt"]
+ALT_MESSAGE = win32con.WM_APP + 115
+_HOOK = c.WINFUNCTYPE(c.c_ssize_t, c.c_int, wt.WPARAM, wt.LPARAM)
+user.SetWindowsHookExW.argtypes = [c.c_int, _HOOK, wt.HINSTANCE, wt.DWORD]
+user.SetWindowsHookExW.restype = wt.HANDLE
+user.CallNextHookEx.argtypes = [wt.HANDLE, c.c_int, wt.WPARAM, wt.LPARAM]
+user.CallNextHookEx.restype = c.c_ssize_t
+user.UnhookWindowsHookEx.argtypes = [wt.HANDLE]
+
+
+class _KeyEvent(c.Structure):
+    _fields_ = [("key", wt.DWORD), ("scan", wt.DWORD), ("flags", wt.DWORD),
+                ("time", wt.DWORD), ("extra", c.c_size_t)]
+
+
+class RightAlt:
+    """Hold back the modifier until we know whether this is a tap or a shortcut."""
+
+    def __init__(self):
+        self.owner = win32api.GetCurrentThreadId()
+        self.pending = False
+        self.installed = False
+        self.started = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True, name="Inko Right Alt")
+
+    def start(self):
+        self.thread.start()
+        self.started.wait()
+        return self.installed
+
+    def close(self):
+        if self.thread.is_alive():
+            user.PostThreadMessageW(self.thread.native_id, win32con.WM_QUIT, 0, 0)
+            self.thread.join(1)
+
+    def _run(self):
+        # The UI thread can be busy opening audio or querying UI Automation.
+        # Keep the hook's message pump independent and never do either here.
+        callback = _HOOK(self._hook)
+        msg = wt.MSG()
+        try:
+            user.PeekMessageW(c.byref(msg), None, 0, 0, 0)
+            hook = user.SetWindowsHookExW(13, callback, win32api.GetModuleHandle(None), 0)
+            self.installed = bool(hook)
+        finally:
+            self.started.set()
+        if self.installed:
+            try:
+                while user.GetMessageW(c.byref(msg), None, 0, 0) > 0:
+                    pass
+            finally:
+                user.UnhookWindowsHookEx(hook)
+                self.installed = False
+
+    def _hook(self, code, message, address):
+        if code == 0 and self.consume(_KeyEvent.from_address(address)):
+            return 1
+        return user.CallNextHookEx(None, code, message, address)
+
+    def consume(self, event):
+        if event.extra == _REPLAY and event.flags & 0x10:
+            return False
+        up = event.flags & 0x80
+        if event.key == RIGHT_ALT:
+            if up:
+                if not self.pending:
+                    return False
+                self.pending = False
+                user.PostThreadMessageW(self.owner, ALT_MESSAGE, 0, 0)
+                return True
+            if not self.pending:
+                # Includes layouts where AltGr is sent as left Ctrl + right Alt.
+                if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in
+                       (16, 17, 18, 91, 92, RIGHT_ALT)):
+                    return False
+                self.pending = True
+            return True
+        if not self.pending or up:
+            return False
+
+        # A second key means a shortcut. Submit both downs in order. Physical
+        # key-ups then pass through normally. Never retain or log the other key.
+        self.pending = False
+        pair = (Input * 2)()
+        for item in pair:
+            item.type = 1
+        pair[0].data.ki = KI(RIGHT_ALT, 0x38, 1, 0, _REPLAY)
+        pair[1].data.ki = KI(event.key, event.scan, event.flags & 1, 0, event.extra)
+        return user.SendInput(2, pair, c.sizeof(Input)) == 2
+
+
+_REPLAY = 0x494E4B4F
+_right_alt = None
+
+
 def register(key):
-    if key.startswith("右"):
+    global _right_alt
+    if key == "右 Alt":
+        if _right_alt is None:
+            listener = RightAlt()
+            if not listener.start():
+                return False
+            _right_alt = listener
+        return _right_alt.installed
+    if key == "右 Ctrl":
         return True
     return bool(user.RegisterHotKey(None, 91, 0x4000, KEYS[key]))
 
 
 def unregister():
+    global _right_alt
+    if _right_alt is not None:
+        _right_alt.close()
+        _right_alt = None
     user.UnregisterHotKey(None, 91)
 
 

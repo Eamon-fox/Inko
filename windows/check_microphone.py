@@ -34,13 +34,12 @@ def check():
         cloud.return_value.done = threading.Event()
 
         def tap():
-            for down in (True, False):
-                with patch.object(
-                    app.win32api,
-                    "GetAsyncKeyState",
-                    side_effect=lambda k: 32768 if down and k == 165 else 0,
-                ):
-                    w.tick()
+            # Exercise the same queued notification as the real right-Alt listener.
+            assert app.native.user.PostThreadMessageW(
+                app.win32api.GetCurrentThreadId(), app.native.ALT_MESSAGE, 0, 0
+            )
+            qt.processEvents()
+            qt.processEvents()
 
         try:
             frames = []

@@ -160,6 +160,10 @@ class Events(QAbstractNativeEventFilter):
         if m.message == SHOW_MAIN and m.hWnd == int(self.win.winId()):
             QTimer.singleShot(0, self.win.reveal)
             return True, 0
+        if m.message == native.ALT_MESSAGE and not m.hWnd:
+            if self.win.armed and self.win.hot == "右 Alt" and not self.win.shutting:
+                QTimer.singleShot(0, self.win.handle_hotkey)
+            return True, 0
         if m.message == 0x312 and m.wParam in (91, 92):
             QTimer.singleShot(0, self.win.handle_hotkey if m.wParam == 91 else self.win.cancel)
             return True, 0
@@ -1311,7 +1315,7 @@ class Main(QWidget):
 
     def tick(self):
         s = self.session
-        if self.armed and self.hot.startswith("右"):
+        if self.armed and self.hot == "右 Ctrl":
             down = bool(win32api.GetAsyncKeyState(native.KEYS[self.hot]) & 0x8000)
             if down and not self.previous:
                 self.mod_chord = False
@@ -1608,7 +1612,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.7.0")
+    app.setApplicationVersion("0.7.1")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)
