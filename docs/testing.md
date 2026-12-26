@@ -1,21 +1,24 @@
 # 测试清单
 
-先按[构建说明](installation.md)准备依赖。自动回归在仓库根目录运行。不要为验证构建而覆盖已安装的应用。
+先按[构建说明](installation.md)准备依赖。日常测试默认使用开发版，在仓库根目录运行命令。只有用户明确要求正式更新时，才按指定范围打包或安装。
 
 ## 每次提交
 
 1. 用 `git status -sb` 检查分支，按文件暂存准备提交的改动。运行 `git diff --cached --check` 并阅读暂存差异。
 2. 用 Python 3 运行 `tools/check.py`。脚本读取 Git 暂存区，核对桌面版本、图标、公共词表、Python 语法和部分敏感信息模式。未暂存的修改不在检查范围内。提交前仍需人工检查凭据和个人数据。
-3. 在相应平台运行下表命令。业务逻辑变更应验证两个桌面客户端。推送后在另一端拉取同一分支，核对 `git rev-parse HEAD` 与 `git rev-parse "@{u}"`，记录测试通过的提交号及未覆盖范围。
+3. 代码变更在相应平台运行下表命令。业务逻辑变更应验证两个桌面客户端。纯文档变更可跳过客户端构建和回归。推送后在另一端拉取同一分支，核对 `git rev-parse HEAD` 与 `git rev-parse "@{u}"`，记录测试通过的提交号及未覆盖范围。
 
 | 平台 | 命令 | 验证范围 |
 | --- | --- | --- |
-| macOS | `bash macOS/build.sh --stage` | 编译、签名校验、口述时长与网络超时、热词与纠正、独立剪贴板 |
 | macOS 开发版 | `bash macOS/dev.sh --check` | 开发版签名、数据与钥匙串隔离、试写条件、全局键冲突策略和常规离线回归 |
-| Windows | `.\windows\verify.ps1 -Package` | 离屏运行 test_core、test_message、test_hotwords、test_edit_tracking、test_delivery，生成并核对安装器版本 |
+| Windows | `.\windows\verify.ps1` | 离屏运行 test_core、test_message、test_hotwords、test_edit_tracking、test_delivery |
 | iPhone | `.venv-mobile/bin/python tools/test_iphone.py` | 快捷指令动作结构、模拟中继与临时词表 |
 
 口述时长回归使用临时设置，检查默认 600 秒、四个档位及无效值回退。Windows 的 `test_delivery` 还用模拟时钟检查到时自动停止和输入目标捕获。
+
+## 正式更新时的额外验证
+
+macOS 用 `bash macOS/build.sh --stage` 验证正式版构建、签名和离线回归。Windows 用 `.\windows\verify.ps1 -Package` 运行回归、生成安装器并核对版本。两条命令均不会安装客户端。
 
 ## 需要前台操作的验收
 
