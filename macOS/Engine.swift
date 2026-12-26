@@ -89,9 +89,15 @@ enum Local {
     "Library/Application Support/" + AppProfile.current.dataFolder)
   static let dict = dir.appendingPathComponent("words.json")
   static let history = dir.appendingPathComponent("history.enc")
-  static func words() throws -> [String] {
-    guard FileManager.default.fileExists(atPath: dict.path) else { return [] }
-    return try JSONDecoder().decode([String].self, from: Data(contentsOf: dict))
+  static let starter: [String] = {
+    guard let url = Bundle.main.url(forResource: "lab", withExtension: "txt"),
+      let value = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    return value.split(whereSeparator: { $0.isNewline }).map(String.init)
+  }()
+  static func words(at url: URL = dict) throws -> [String] {
+    // A saved empty list is an explicit deletion.
+    guard FileManager.default.fileExists(atPath: url.path) else { return starter }
+    return try JSONDecoder().decode([String].self, from: Data(contentsOf: url))
   }
   static func write(_ d: Data, to url: URL) throws {
     try FileManager.default.createDirectory(

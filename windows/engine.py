@@ -42,6 +42,20 @@ def messages(src, words):
     ]
 
 
+# Preserve order and association, including identifiers like XBP1s, signed
+# measurements and unit case. Whitespace and harmless punctuation may change.
+FACT = re.compile(
+    r"[A-Za-zμµ]+(?:[-_][A-Za-z]+)*[0-9]+[A-Za-z0-9_-]*"
+    r"|[+−-]?\d+(?:\.\d+)?(?:[eE][+−-]?\d+)?"
+    r"|[A-Za-zμµ]+|[%‰℃°]|没有|并非|未|无|不|非|没"
+)
+RETRACT = re.compile(r"哦不|不对|说错了?|改口|错了|不，")
+
+
+def facts(text):
+    return FACT.findall(text.replace("−", "-").replace("µ", "μ"))
+
+
 def checked(src, result):
     out = re.sub(r"<think>.*?</think>", "", result, flags=re.S).strip()
     if (
@@ -55,6 +69,12 @@ def checked(src, result):
         )
     ):
         return src, "润色异常，保留原文"
+    if facts(src) != facts(out):
+        # Allow an explicit retraction of an earlier value, never a new
+        # measurement or a rewritten final decision.
+        parts = RETRACT.split(src)
+        if len(parts) == 1 or not facts(parts[-1]) or facts(out) != facts(parts[-1]):
+            return src, "术语、数值或否定词需核对，保留原文"
     # Do not introduce new numbers or lose the last value in a correction.
     numbers = lambda s: re.findall(r"\d+(?:\.\d+)?", s)
     old, new = numbers(src), numbers(out)
@@ -219,8 +239,30 @@ class LocalWriter:
 
 
 def voiced(pcm):
-    if len(pcm) < 8000:
+    # The common path only needs six active frames. Stop scanning once found.
+    if len(pcm) < 5120:
         return False
-    a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-    chunks = a[: len(a) // 320 * 320].reshape(-1, 320)
-    return np.count_nonzero(np.sqrt(np.mean(chunks**2, axis=1)) > 110) >= 6
+    data = np.frombuffer(pcm, dtype=np.int16)
+    frames = data[:len(data) // 320 * 320].reshape(-1, 320)
+    active = 0
+    for offset in range(0, len(frames), 128):
+        block = frames[offset:offset + 128].astype(np.float32)
+        power = np.einsum("ij,ij->i", block, block) / 320
+        active += np.count_nonzero(power > 110 ** 2)
+        if len(pcm) >= 8000 and active >= 6:
+            return True
+    # Short or quiet speech must stand out from the local floor for at least
+    # four adjacent frames. Reject steady noise, DC, clicks and high-frequency hiss.
+    for offset in range(0, len(frames), 96):
+        block = frames[max(0, offset - 8):offset + 96].astype(np.float32)
+        block -= block.mean(axis=1, keepdims=True)
+        rms = np.sqrt(np.einsum("ij,ij->i", block, block) / 320)
+        if rms.max() < 45:
+            continue
+        floor = np.partition(rms, len(rms) // 5)[len(rms) // 5]
+        sign = block >= 0
+        crossings = np.count_nonzero(sign[:, 1:] != sign[:, :-1], axis=1)
+        speech = (rms >= max(45, floor * 1.8)) & (crossings >= 3) & (crossings <= 96)
+        if np.any(speech[:-3] & speech[1:-2] & speech[2:-1] & speech[3:]):
+            return True
+    return False

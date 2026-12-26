@@ -10,7 +10,7 @@ from collections import deque
 from datetime import datetime
 import win32gui, win32process
 import native
-from hotwords import Ranking, DAY, bounded
+from hotwords import Ranking, DAY, bounded, STARTER
 
 
 def boosts(store, lex):
@@ -36,7 +36,7 @@ def boost_word(store, rank, word):
 
 
 def recent_model(store):
-    rank = Ranking(store.words())
+    rank = Ranking(store.words(), STARTER)
     from storage import unlock
 
     # Optional one-time migration. Only daily counts of existing spellings, no transcripts.
@@ -207,7 +207,8 @@ class WindowHints:
             terms = rank.select(visible=local_text if enabled else "", now=now)
             if enabled and not local_text and self.last_context and now - self.last_context[0] < 1800:
                 for word, weight in self.last_context[1]().items():
-                    terms[word] = max(terms.get(word, 0), weight)
+                    if rank.superseded.get(word, 0) <= now:
+                        terms[word] = max(terms.get(word, 0), weight)
                 terms = bounded(sorted(terms.items(), key=lambda item: -item[1]))
             return Snapshot(terms)
         try:
@@ -220,7 +221,7 @@ class WindowHints:
         if self.scene != scene:
             self.recent.clear()
         self.scene = scene
-        prior = " ".join(w for t, words in self.recent if now - t < 1800 for w in words)
+        prior = " ".join(w for t, words in self.recent if now - t < 1800 for w in reversed(words))
         result = Snapshot(rank.select(title, prior, now))
         if title:
             result.source = "窗口"

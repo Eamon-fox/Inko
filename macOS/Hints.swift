@@ -3,6 +3,7 @@ import CryptoKit
 
 // All matching happens locally. A snapshot can only hold existing dictionary spellings.
 struct Lexicon {
+  static let unitKeys = Set("mm nm pm um μm µm cm ml μl µl ul nl mg ng pg μg µg ug mv mw ms min".split(separator: " ").map(String.init))
   let index: [String: String]
   let profiles: [(NSRegularExpression, [String])]
   private let prefixes: Set<String>
@@ -39,23 +40,49 @@ struct Lexicon {
     }
   }
   func match(_ text: String) -> [String] {
-    let s = Array(text.suffix(2800).lowercased())
+    let s = Array(text.suffix(2800))
     func latin(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber || c == "_") }
-    var found = [String]()
-    for i in s.indices.reversed() {
-      if i > 0 && latin(s[i]) && latin(s[i-1]) { continue }
+    var found = [String: Int]()
+    var end = 0
+    for i in s.indices where i >= end {
+      let joined = i > 0 && latin(s[i]) && latin(s[i-1])
+      if joined && !s[i-1].isNumber { continue }
       var key = ""
-      var here = [String]()
+      var best: String?
       for j in i..<min(i+36,s.count) {
-        key.append(s[j])
+        key += s[j].lowercased()
         if !prefixes.contains(key) { break }
-        if let w = index[key], !found.contains(w),
-           !(latin(s[j]) && j+1 < s.count && latin(s[j+1])) { here.append(w) }
+        guard let word = index[key],
+          !(latin(s[j]) && j+1 < s.count && latin(s[j+1])) else { continue }
+        let unit = Self.unitKeys.contains(key)
+        if joined && !unit || unit && String(s[i...j]) != word { continue }
+        best = word
+        end = j + 1
       }
-      found.append(contentsOf: here.reversed())
-      if found.count >= 64 { break }
+      if let best { found[best] = i }
     }
-    return Array(found.prefix(64))
+    return found.sorted { $0.value > $1.value }.prefix(64).map(\.key)
+  }
+  func scene(_ title: String) -> [String] {
+    let heading = String(title.prefix(350))
+    var seen = Set<String>()
+    return profiles.flatMap { re, words -> [String] in
+      guard re.firstMatch(in: heading, range: NSRange(heading.startIndex..., in: heading)) != nil
+        else { return [] }
+      return words.filter { seen.insert($0).inserted }
+    }
+  }
+}
+
+// Only dictionary entries survive the asynchronous window read.
+struct RecentContext {
+  let time: Date
+  let words: [String]
+  let scene: [String]
+  init(_ lex: Lexicon, title: String, body: String, time: Date = Date()) {
+    self.time = time
+    words = lex.match(title + "\n" + body)
+    scene = lex.scene(title)
   }
 }
 
@@ -65,10 +92,18 @@ struct Ranking {
   var last = [String: Date]()
   var edits: [String: Date]
   let preferred: [String]
+  let starter: [String]
+  // A correction invalidates the previous hint, not the spelling itself.
+  var superseded = [String: Date]()
+  mutating func suppress(_ removed: Set<String>, now: Date = Date()) {
+    superseded = superseded.filter { $0.value > now }
+    for word in removed { superseded[word] = now.addingTimeInterval(1800) }
+  }
   static let day: TimeInterval = 86400
   init(_ words: [String], _ history: [Entry], _ boosts: [String: Date], _ preferred: [String], now: Date = Date()) {
     let dict = Lexicon(words)
     self.lex = dict
+    starter = Local.starter.filter { dict.index[$0.lowercased()] == $0 }
     self.preferred = preferred.filter { dict.index[$0.lowercased()] == $0 }
     edits = boosts.filter { dict.index[$0.key.lowercased()] == $0.key && (0..<7*Self.day).contains(now.timeIntervalSince($0.value)) }
     for e in history.prefix(2500) where e.note == "已输入" && now.timeIntervalSince(e.date) < 30*Self.day {
@@ -77,6 +112,7 @@ struct Ranking {
     for (w,t) in edits { record(w,t) }
   }
   mutating func record(_ w: String, _ date: Date) {
+    superseded.removeValue(forKey: w)
     counts[w, default: 0] += 1
     last[w] = max(last[w] ?? date, date)
   }
@@ -84,35 +120,45 @@ struct Ranking {
     for w in lex.match(text) { record(w, date) }
   }
   func select(_ title: String = "", _ visible: String = "", now: Date = Date()) -> [String: Int] {
+    select(context: title.isEmpty && visible.isEmpty ? [] :
+      [RecentContext(lex, title: title, body: visible, time: now)], now: now)
+  }
+  func select(context: [RecentContext], now: Date = Date()) -> [String: Int] {
+    func allowed(_ w: String) -> Bool { (superseded[w] ?? .distantPast) <= now }
     func age(_ w: String) -> Double { max(0, now.timeIntervalSince(last[w] ?? .distantPast)) }
     func confirmed(_ w: String) -> Bool { now.timeIntervalSince(edits[w] ?? .distantPast) < 7*Self.day }
     func score(_ w: String) -> Double {
       log2(1 + Double(counts[w] ?? 0)) / (1 + age(w)/(5*Self.day)) + (confirmed(w) ? 2 : 0)
     }
-    let ranked = counts.keys.filter { age($0) < 30*Self.day }.sorted { a,b in
-      if score(a) != score(b) { return score(a) > score(b) }
-      return age(a) != age(b) ? age(a) < age(b) : a < b
-    }.prefix(48)
-    let heading = String(title.prefix(350))
-    var scene = [String]()
-    for (re, words) in lex.profiles where re.firstMatch(in: heading, range: NSRange(location: 0, length: heading.utf16.count)) != nil {
-      for w in words where !scene.contains(w) { scene.append(w) }
+    let ranked = counts.keys.compactMap { w -> (String, Double, Double)? in
+      let elapsed = age(w)
+      guard elapsed < 30*Self.day, allowed(w) else { return nil }
+      return (w, score(w), elapsed)
+    }.sorted { a,b in
+      if a.1 != b.1 { return a.1 > b.1 }
+      return a.2 != b.2 ? a.2 < b.2 : a.0 < b.0
+    }.prefix(48).map(\.0)
+    let valid = context.reversed().filter { now.timeIntervalSince($0.time) < 1800 }
+    var scene = valid.first?.scene ?? []
+    if !scene.isEmpty {
+      let order = Dictionary(uniqueKeysWithValues: ranked.enumerated().map { ($1, $0) })
+      scene.sort { order[$0, default: 99] < order[$1, default: 99] }
     }
-    scene.sort { (ranked.firstIndex(of: $0) ?? 99) < (ranked.firstIndex(of: $1) ?? 99) }
     var result = [String:Int]()
     var left = 200
     func take<S: Sequence>(_ words: S, _ weight: Int) where S.Element == String {
-      for w in words where result[w] == nil && result.count < 30 && w.utf8.count + 3 <= left {
+      for w in words where allowed(w) && result[w] == nil && result.count < 30 && w.utf8.count + 3 <= left {
         result[w] = weight
         left -= w.utf8.count + 3
       }
     }
-    take(lex.match(heading + "\n" + String(visible.suffix(2300))), 4)
     take(ranked.filter(confirmed).prefix(6), 4)
+    for item in valid { take(item.words, 4) }
     take(ranked.filter { age($0) < 1800 }.prefix(10), 3)
     take(scene.prefix(12), 2)
     take(ranked.prefix(22), 2)
     take(preferred.prefix(22), 2)
+    if result.isEmpty { take(starter.prefix(6), 2) }
     return result
   }
 }

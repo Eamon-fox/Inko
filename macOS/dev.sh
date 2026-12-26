@@ -5,9 +5,11 @@ app="build/Inko Dev.app"
 binary="$app/Contents/MacOS/InkoPreview"
 plist="$app/Contents/Info.plist"
 sources=(Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift)
-for source in "${sources[@]}" dev.sh Info.plist; do
+for source in "${sources[@]}" dev.sh Info.plist ../shared/lab.txt; do
     if [[ ! -x "$binary" || ! -f "$plist" || "$source" -nt "$binary" ]]; then
         mkdir -p "$app/Contents/MacOS"
+        mkdir -p "$app/Contents/Resources"
+        cp ../shared/lab.txt "$app/Contents/Resources/lab.txt"
         cp Info.plist "$plist"
         plutil -replace CFBundleIdentifier -string local.voiceink.preview "$plist"
         plutil -replace CFBundleExecutable -string InkoPreview "$plist"

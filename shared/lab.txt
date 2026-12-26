@@ -1,0 +1,8 @@
+sgRNA
+qPCR
+RNA-seq
+Western blot
+UMAP
+Seurat
+scRNA-seq
+cDNA

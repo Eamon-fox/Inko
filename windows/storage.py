@@ -13,6 +13,7 @@ def unlock(blob):
 class Store:
     def __init__(self, folder):
         from engine import DEFAULT_WORDS
+        from hotwords import STARTER
 
         folder.mkdir(exist_ok=True, parents=True)
         self.db = sqlite3.connect(folder / "voice.db")
@@ -24,6 +25,7 @@ class Store:
         """)
         if not self.get("initialized"):
             self.db.executemany("INSERT OR IGNORE INTO words VALUES(?,?)", DEFAULT_WORDS)
+            self.db.executemany("INSERT OR IGNORE INTO words VALUES(?,?)", [(w, "") for w in STARTER])
             self.set("initialized", "1")
         if not self.get("message_terms_v1"):
             # Do not overwrite an existing mapping or re-add terms after removal.

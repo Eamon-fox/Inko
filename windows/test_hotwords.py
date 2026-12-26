@@ -22,6 +22,39 @@ def ranking():
 
 
 class Context(unittest.TestCase):
+    def test_lab_boundaries(self):
+        names = ["mM", "nm", "RTCB", "dTAG", "RTCB-dTAG", "trans-splicing", "splicing"]
+        lex = Ranking([(n, "") for n in names]).lex
+        self.assertEqual(lex.match("5 mm 和 480 nM"), [])
+        self.assertEqual(lex.match("5mM 和 480nm"), ["nm", "mM"])
+        self.assertEqual(lex.match("RTCB-dTAG 和 trans-splicing"), ["trans-splicing", "RTCB-dTAG"])
+        self.assertEqual(lex.match("RTCB-dTAG 和 RTCB"), ["RTCB", "RTCB-dTAG"])
+
+    def test_lab_first_run_and_deletion(self):
+        import tempfile
+        from pathlib import Path
+        from storage import Store
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Store(Path(tmp))
+            terms = wh.WindowHints(wh.recent_model(db)).prepare(None)()
+            self.assertLessEqual(len(terms), 6)
+            self.assertEqual(terms["sgRNA"], 2)
+            db.remove("sgRNA")
+            db.db.close()
+            db = Store(Path(tmp))
+            self.assertNotIn("sgRNA", wh.recent_model(db).select())
+            db.db.close()
+
+    def test_correction_budget(self):
+        terms = ["term%03d" % i for i in range(1, 26)]
+        r = Ranking([(n, "") for n in terms + ["sgRNA"]])
+        r.observe_terms(["sgRNA"], time.time(), True)
+        r.refresh()
+        pool = r.select(visible=" ".join(terms))
+        self.assertEqual(pool["sgRNA"], 4)
+        self.assertEqual(pool["term025"], 4)
+        self.assertNotIn("term001", pool)
+
     def test_hidden_edit(self):
         for flags in [0, win32con.ES_PASSWORD]:
             h = win32gui.CreateWindow(

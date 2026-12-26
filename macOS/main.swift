@@ -76,12 +76,68 @@ func checkBoard() {
   precondition(!y.restore() && p.string(forType:.string)=="new")
   let z = Clipboard("no focus",preserving:false,board:p)!
   precondition(!z.restore() && p.string(forType:.string)=="no focus")
+  precondition(!Delivery.confirmed("上次 XBP1。", "上次 XBP1。补充", "XBP1"))
+  precondition(!Delivery.confirmed("A", "A", "A"))
+  precondition(Delivery.confirmed("XBP1", "XBP1XBP1", "XBP1"))
+  precondition(Delivery.confirmed("前旧后", "前新后", "新"))
+  precondition(Delivery.confirmed("前后", "前🧪\r\nβ后", "🧪\nβ"))
+  precondition(!Delivery.confirmed("旧的", "新句子外的变化", "新句子"))
   print("clipboard tests passed")
 }
 checkBoard()
   finish("OK clipboard")
 }
 if args.contains("--test-hints") {
+  let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let seed = try Local.words(at: temp)
+  precondition(seed.contains("sgRNA") && seed.contains("qPCR"))
+  let first = Ranking(seed, [], [:], []).select()
+  precondition(first["sgRNA"] == 2 && first.count <= 6)
+  try Data("[]".utf8).write(to: temp)
+  let cleared = try Local.words(at: temp)
+  try FileManager.default.removeItem(at: temp)
+  precondition(cleared.isEmpty && Ranking(cleared, [], [:], []).select().isEmpty)
+  let lab = ["sgRNA", "dTAG", "MSR-seq", "XBP1", "XBP1s", "mM", "nm",
+             "RTCB", "RTCB-dTAG", "trans-splicing", "splicing", "HNRNPU", "HNRNPUL1"]
+  var model = Ranking(lab, [], [:], [])
+  let lex = model.lex
+  precondition(lex.match("5 mm 和 480 nM").isEmpty)
+  precondition(lex.match("5mM 和 480nm") == ["nm","mM"])
+  precondition(lex.match("RTCB-dTAG 和 trans-splicing") == ["trans-splicing","RTCB-dTAG"])
+  precondition(lex.match("RTCB-dTAG 和 RTCB") == ["RTCB","RTCB-dTAG"])
+  for (old, new, expected) in [
+    ("sgrna","sgRNA","sgRNA"), ("dtag","dTAG","dTAG"), ("msr-seq","MSR-seq","MSR-seq"),
+    ("XBP1s","XBP1","XBP1"), ("HNRNPUL1","HNRNPU","HNRNPU"),
+    ("XBP1s 和 XBP1","XBP1s 和 XBP1s","XBP1s"),
+    ("mm","mM",""), ("XBP1s","XBP",""), ("sgRNA","sgrna",""),
+    ("sgrna 和 dtag","sgRNA 和 dTAG","")
+  ] {
+    let result = CorrectionTrace.replacement("比较 " + old + " 的图。", "比较 " + new + " 的图。", lex)
+    precondition((result ?? "") == expected, old)
+  }
+  let now = Date()
+  let cached = RecentContext(lex, title: "Zotero", body: "比较 XBP1。", time: now)
+  precondition(model.select(context: [cached], now: now.addingTimeInterval(301))["MSR-seq"] == 2)
+  precondition(model.select(context: [cached], now: now.addingTimeInterval(1801))["MSR-seq"] == nil)
+  var fixed = CorrectionTrace("比较 XBP1。", lex, 0)
+  _ = fixed.sample("比较 XBP1。", 0.1)
+  _ = fixed.sample("比较 XBP1s。", 1)
+  precondition(fixed.removed == ["XBP1"] && fixed.term == "XBP1s")
+  model.observe("比较 XBP1。", now)
+  model.suppress(fixed.removed, now: now)
+  model.edits["XBP1s"] = now
+  model.record("XBP1s", now)
+  let next = model.select(context: [cached])
+  precondition(next["XBP1"] == nil && next["XBP1s"] == 4)
+  precondition(model.select(now: now.addingTimeInterval(1801))["XBP1"] != nil)
+  model.observe("XBP1 和 XBP1s", now)
+  precondition(model.select()["XBP1"] != nil)
+  _ = fixed.sample("比较 XBP1。", 2)
+  precondition(fixed.term == nil && fixed.removed.isEmpty)
+  let crowded = (1...25).map { String(format:"term%03d", $0) }
+  let busy = Ranking(crowded + lab, [], ["sgRNA": now], [])
+  let hints = busy.select(context: [RecentContext(busy.lex, title: "", body: crowded.joined(separator:" "))])
+  precondition(hints["sgRNA"] == 4 && hints["term025"] == 4 && hints["term001"] == nil)
   let names = ["DeepSeek", "config.yaml", "API", "RNA", "PPT", "Codex", "RTCB", "项目名"]
   let r = Ranking(names, [], [:], [])
   precondition(r.select("", "OpenAPI Api2").isEmpty)

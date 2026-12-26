@@ -54,6 +54,32 @@ enum Delivery {
     }
   }
 
+  // Require a possible single insertion/selection replacement. Shared prefix
+  // and suffix may overlap the new text (e.g. repeated terms).
+  static func confirmed(_ before: String, _ after: String, _ text: String) -> Bool {
+    func normalized(_ s: String) -> String {
+      s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+    let a = normalized(before), b = normalized(after), t = normalized(text)
+    guard a != b, !t.isEmpty else { return false }
+    if a.isEmpty { return b == t }
+    let rest = b.utf16.count - t.utf16.count
+    guard rest >= 0 && rest <= a.utf16.count else { return false }
+    func common<S: Sequence>(_ x: S, _ y: S) -> Int where S.Element == UInt16 {
+      var count = 0
+      for (l, r) in zip(x, y) {
+        if l != r || count == rest { break }
+        count += 1
+      }
+      return count
+    }
+    let left = common(a.utf16, b.utf16)
+    let right = common(a.utf16.reversed(), b.utf16.reversed())
+    guard left + right >= rest else { return false }
+    let range = NSRange(location: rest - right, length: left + right - rest + t.utf16.count)
+    return (b as NSString).range(of: t, options: .literal, range: range).location != NSNotFound
+  }
+
   // A single paste avoids duplicating text when an editor accepts input but cannot
   // report its new value. Unverified results stay available for a manual paste.
   static func deliver(_ text: String, to target: Focus?, completion: @escaping (Delivery) -> Void) {
@@ -69,7 +95,7 @@ enum Delivery {
       for _ in 0..<8 {
         Thread.sleep(forTimeInterval: 0.08)
         guard focus.matches() else { break }
-        if let value = focus.value, value != before, value.contains(text) {
+        if let value = focus.value, confirmed(before, value, text) {
           DispatchQueue.main.async {
             clip.restore()
             completion(.written)

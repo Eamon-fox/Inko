@@ -17,8 +17,10 @@ struct CorrectionTrace {
     while start < min(i,j) && a[start] == b[start] { start += 1 }
     while i > start && j > start && a[i-1] == b[j-1] { i -= 1; j -= 1 }
     guard i-start <= 36, j-start <= 36 else { return nil }
+    let trimSuffix = j == start && (start == b.count || !token(b[start]))
     if j == start {
-      guard start > 0, start < b.count, token(b[start-1]), token(b[start]) else { return nil }
+      guard start > 0, token(b[start-1]),
+        !trimSuffix || (i-start <= 3 && a[start..<i].allSatisfy(token)) else { return nil }
       start -= 1
     }
     if start == a.count || after.contains(before) {
@@ -32,16 +34,21 @@ struct CorrectionTrace {
     let trim = punctuation.union(CharacterSet(charactersIn: "."))
     let old = String(a[start..<i]).trimmingCharacters(in: trim)
     let word = String(b[start..<j]).trimmingCharacters(in: trim)
-    guard !old.isEmpty, old.lowercased() != word.lowercased(), Lexicon.accepts(word),
+    guard !old.isEmpty, old != word, Lexicon.accepts(word),
       !word.hasPrefix(old + " "), old.count <= max(12,word.count*2), old.split(separator:" ").count <= 3,
       !old.contains(where: { "\n，。！？；".contains($0) }),
       !(start > 0 && "@/\\:=#".contains(b[start-1])), !(j < b.count && "@/\\=".contains(b[j])),
       word.range(of: #"(?i)sk[-_]|gh[pousr]_|github_pat_|akia|bearer\b|eyJ|[0-9a-f]{16,}|\d{7,}"#, options:.regularExpression) == nil
     else { return nil }
+    let key = word.lowercased()
+    if old.lowercased() == key || trimSuffix {
+      guard lex.index[key] == word, !Lexicon.unitKeys.contains(key) else { return nil }
+      return word
+    }
     let delta = word.difference(from: old)
     guard delta.removals.count*2 <= a.count, delta.count <= 2*a.count else { return nil }
-    if let existing = lex.index[word.lowercased()] {
-      return lex.match(before).contains(existing) ? nil : existing
+    if let existing = lex.index[key] {
+      return existing == word ? existing : nil
     }
     guard word.count <= 24, old.count <= 18, !before.contains(word),
       !(word.hasPrefix(old) && edited.hasPrefix(original)),
@@ -50,6 +57,10 @@ struct CorrectionTrace {
       (word.count >= 4 && old.range(of: "[一-鿿]", options:.regularExpression) != nil)
     else { return nil }
     return word
+  }
+  var removed: Set<String> {
+    guard term != nil else { return [] }
+    return Set(lex.match(text)).subtracting(lex.match(previous))
   }
   let text: String
   let lex: Lexicon
@@ -162,12 +173,12 @@ final class EditWatch {
     generation = UUID()
     reading = false
   }
-  func finish(_ stable: Double = 0.5) -> String? {
+  func finish(_ stable: Double = 0.5) -> (String, Set<String>)? {
     defer { cancel() }
     guard let tr = trace, now-tr.changed >= stable || now-lastEnter < 0.8 else { return nil }
-    return tr.term
+    return tr.term.map { ($0, tr.removed) }
   }
-  func start(_ focus: Focus, text: String, lex: Lexicon, notify: @escaping (String) -> Void) {
+  func start(_ focus: Focus, text: String, lex: Lexicon, notify: @escaping ((String, Set<String>)) -> Void) {
     cancel()
     guard !text.isEmpty, text.utf16.count <= 4096 else { return }
     let id = generation

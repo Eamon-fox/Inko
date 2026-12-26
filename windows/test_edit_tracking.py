@@ -20,6 +20,18 @@ AFTER = BASE.replace("迪普西克", "DeepSeek")
 
 
 class Rules(unittest.TestCase):
+    def test_lab_edits(self):
+        lex = Lexicon([(n, "") for n in ["sgRNA", "dTAG", "MSR-seq", "XBP1", "XBP1s", "mM", "HNRNPU", "HNRNPUL1"]])
+        for old, new, expected in [
+            ("sgrna", "sgRNA", "sgRNA"), ("dtag", "dTAG", "dTAG"),
+            ("msr-seq", "MSR-seq", "MSR-seq"), ("XBP1s", "XBP1", "XBP1"),
+            ("HNRNPUL1", "HNRNPU", "HNRNPU"), ("XBP1s 和 XBP1", "XBP1s 和 XBP1s", "XBP1s"),
+            ("mm", "mM", None), ("sgRNA", "sgrna", None), ("XBP1s", "XBP", None),
+            ("sgrna 和 dtag", "sgRNA 和 dTAG", None),
+        ]:
+            with self.subTest(old=old):
+                self.assertEqual(et.replacement(f"比较 {old} 的图。", f"比较 {new} 的图。", lex), expected)
+
     def test_repair(self):
         for a, b, term in [
             (BASE, AFTER, "DeepSeek"),

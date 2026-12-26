@@ -55,6 +55,9 @@ for platform in ("macOS", "windows"):
     check(read(platform + "/brand.png") == read("shared/assets/brand.png"), platform + " brand")
 words = json.loads(text("shared/dictionary.json"))
 check(isinstance(words, list) and len(words) == len(set(words)), "Dictionary format")
+starter = text("shared/lab.txt").splitlines()
+check(1 <= len(starter) <= 12 and len(set(w.casefold() for w in starter)) == len(starter)
+      and all(re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{1,31}", w) for w in starter), "Starter dictionary")
 binaries = {"macOS/brand.png", "windows/brand.png", "windows/brand.ico", "shared/assets/brand.png"}
 secret = re.compile(r"sk-[\w-]{23,}|gh[pousr]_[\w-]{20,}|github_pat_[\w-]{20,}|"
                     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:https?|ssh)://[^/\s]+:[^/@\s]+@|"

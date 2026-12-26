@@ -14,7 +14,7 @@ Inko 是一个桌面听写工具。按一次口述键开始说话，期间可以
 | 查看版本范围 | [变更记录](CHANGELOG.md) |
 | 请 AI 修改项目 | [协作约定](AGENTS.md) |
 
-[macOS](macOS/README.md) 使用 Swift，[Windows](windows/README.md) 使用 Python 和 PySide6。[iPhone](iPhone/README.md) 是独立的快捷指令实验。两套桌面客户端各自实现系统交互，行为表与测试用于核对差异。[shared](shared/) 存放品牌资源和公共词表示例，词表示例不会自动写入应用。
+[macOS](macOS/README.md) 使用 Swift，[Windows](windows/README.md) 使用 Python 和 PySide6。[iPhone](iPhone/README.md) 是独立的快捷指令实验。两套桌面客户端各自实现系统交互，行为表与测试用于核对差异。[shared](shared/) 存放品牌资源和公共词表示例，`dictionary.json` 仅供示例。桌面端新词典使用 [lab.txt](shared/lab.txt) 中的少量科研拼写。
 
 ## 换电脑继续开发
 

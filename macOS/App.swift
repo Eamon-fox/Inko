@@ -23,7 +23,8 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   var priorityOK = true
   let watcher = EditWatch()
   let prompt = WordPrompt()
-  var recent: [(Date, [String])] = []
+  var recent: [RecentContext] = []
+  var contextID = UUID()
   @Published var keyName = UserDefaults.standard.bool(forKey: "rightOption") ? "右 Option" : "Fn"
   @Published var recordingLimit = RecordingLimit.saved() {
     didSet { UserDefaults.standard.set(recordingLimit.rawValue, forKey: RecordingLimit.key) }
@@ -92,6 +93,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     if !ready { page = 3 }
     timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
       self?.check()
+      self?.refreshRankingIfIdle()
     }
     if development || !ready || CommandLine.arguments.contains("--show") { openWindow() }
   }
@@ -123,31 +125,56 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
       rebuild()
     }
   }
+  func clearContext() {
+    contextID = UUID()
+    recent.removeAll()
+  }
   func rebuild() {
     rank = Ranking(words, history, rank.edits, Local.preferred)
     lastRank = Date()
-    recent.removeAll()
+    clearContext()
+  }
+  private var refreshingRank = false
+  // Reindexing up to 2,500 records must not delay microphone startup.
+  func refreshRankingIfIdle() {
+    guard !active, !refreshingRank, Date().timeIntervalSince(lastRank) > 300 else { return }
+    refreshingRank = true
+    let stamp = lastRank, entries = history, names = words, edits = rank.edits
+    DispatchQueue.global(qos: .utility).async {
+      let updated = Ranking(names, entries, edits, Local.preferred)
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.refreshingRank = false
+        // Discard if a newer write, edit, deletion or reload won the race.
+        guard self.lastRank == stamp, self.history.first?.id == entries.first?.id,
+          self.rank.edits == edits else { return }
+        let excluded = self.rank.superseded
+        self.rank = updated
+        self.rank.superseded = excluded
+        self.lastRank = Date()
+      }
+    }
   }
   func prepareHints() -> HintSnapshot {
     if UserDefaults.standard.bool(forKey: "noWords") { return HintSnapshot() }
-    if Date().timeIntervalSince(lastRank) > 300 { rebuild() }
-    recent.removeAll { Date().timeIntervalSince($0.0) > 1800 }
-    let prior = UserDefaults.standard.bool(forKey: "noContext") ? "" :
-      recent.flatMap { $0.1 }.joined(separator: " ")
-    return HintSnapshot(rank.select("", prior))
+    let now = Date()
+    recent.removeAll { now.timeIntervalSince($0.time) >= 1800 }
+    let prior = UserDefaults.standard.bool(forKey: "noContext") ? [] : recent
+    return HintSnapshot(rank.select(context: prior, now: now))
   }
   // Collect dictionary matches only after successful delivery. Starting dictation
   // never looks at the frontmost app, window or insertion point.
   func rememberContext(_ focus: Focus) {
     guard !UserDefaults.standard.bool(forKey: "noWords"), !UserDefaults.standard.bool(forKey: "noContext") else { return }
     let lex = rank.lex
-    let stamp = lastRank
+    contextID = UUID()
+    let stamp = contextID
     DispatchQueue.global(qos: .utility).async {
       guard let (heading, body) = focus.context() else { return }
-      let words = lex.match(heading + "\n" + body)
+      let snapshot = RecentContext(lex, title: heading, body: body)
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.lastRank == stamp, !UserDefaults.standard.bool(forKey: "noContext") else { return }
-        self.recent = Array((self.recent + [(Date(), words)]).suffix(2))
+        guard let self, self.contextID == stamp, !UserDefaults.standard.bool(forKey: "noContext") else { return }
+        self.recent = Array((self.recent + [snapshot]).suffix(2))
       }
     }
   }
@@ -158,9 +185,14 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     do { try Local.storePriorities(rank.edits) }
     catch { message = "本次词条优先级未能保存" }
   }
-  func consider(_ word: String) {
+  func consider(_ correction: (String, Set<String>)) {
+    let (word, removed) = correction
     guard !UserDefaults.standard.bool(forKey:"noLearning") else { return }
-    if let w = rank.lex.index[word.lowercased()] { boost(w); return }
+    if let w = rank.lex.index[word.lowercased()] {
+      rank.suppress(removed)
+      boost(w)
+      return
+    }
     pending = Array(([word] + pending.filter { $0 != word }).prefix(8))
     prompt.show(word) { [weak self] keep in self?.decide(word, keep) }
   }
@@ -663,8 +695,8 @@ struct Home: View {
           }
         }
         Toggle("千问原生润色", isOn: Binding(get: { !noPolish }, set: { noPolish = !$0 }))
-        Toggle("使用动态热词", isOn: Binding(get: { !noWords }, set: { noWords = !$0 }))
-        Toggle("参考最近写入的窗口", isOn: Binding(get: { !noContext }, set: { noContext = !$0; d.recent.removeAll() })).disabled(noWords)
+        Toggle("使用动态热词", isOn: Binding(get: { !noWords }, set: { noWords = !$0; d.clearContext() }))
+        Toggle("参考最近写入的窗口", isOn: Binding(get: { !noContext }, set: { noContext = !$0; d.clearContext() })).disabled(noWords)
         Toggle("口述后检查输入框纠正", isOn: Binding(get: { !noLearning }, set: { enabled in
           noLearning = !enabled
           if !enabled { d.watcher.cancel(); d.prompt.hide(); d.pending.removeAll() }

@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 app="build/Inko.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" build/Inko.iconset
+cp ../shared/lab.txt "$app/Contents/Resources/lab.txt"
 cp Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
 if [ -f brand.png ]; then

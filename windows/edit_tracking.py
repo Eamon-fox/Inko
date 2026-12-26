@@ -9,7 +9,7 @@ import win32api
 import win32con
 import win32gui
 import native
-from hotwords import VALID
+from hotwords import VALID, UNIT_KEYS
 
 WINDOW = 15.0
 INTERVAL = 1.0
@@ -39,8 +39,11 @@ def replacement(original, edited, lex):
         j -= 1
     if i - start > 36 or j - start > 36:
         return None
+    trim_suffix = j == start and (start == len(b) or not TOKEN.fullmatch(b[start]))
     if j == start:
-        if not (0 < start < len(b) and TOKEN.fullmatch(b[start - 1]) and TOKEN.fullmatch(b[start])):
+        if not start or not TOKEN.fullmatch(b[start - 1]):
+            return None
+        if trim_suffix and (i - start > 3 or not TOKEN.fullmatch(a[start:i])):
             return None
         start -= 1
     if start == len(a) or a in b:
@@ -60,7 +63,7 @@ def replacement(original, edited, lex):
         i += 1
     old = a[start:i].strip(PUNCT + ".")
     word = b[start:j].strip(PUNCT + ".")
-    if not old or old.casefold() == word.casefold() or not VALID.fullmatch(word):
+    if not old or old == word or not VALID.fullmatch(word):
         return None
     if old in word and word.startswith(old) and word[len(old) :].startswith(" "):
         return None
@@ -68,6 +71,10 @@ def replacement(original, edited, lex):
         return None
     if (start and b[start - 1] in "@/\\:=#") or (j < len(b) and b[j] in "@/\\="):
         return None
+    key = word.casefold()
+    existing = lex.terms.get(key)
+    if old.casefold() == key or trim_suffix:
+        return word if existing == word and key not in UNIT_KEYS else None
     # Keep infrequent whole-sentence replacements and deletions out of the dictionary.
     diff = difflib.SequenceMatcher(None, old, word, autojunk=False)
     common = sum(m.size for m in diff.get_matching_blocks())
@@ -75,9 +82,8 @@ def replacement(original, edited, lex):
         return None
     if len(old) > max(12, len(word) * 2) or len(old.split()) > 3:
         return None
-    existing = lex.terms.get(word.casefold())
     if existing:
-        return existing if existing not in lex.match(a) else None
+        return existing if existing == word else None
     # Only propose new technical spellings. Ordinary prose and digits are ignored.
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.+#-]*(?: [a-zA-Z0-9_.+#-]+){0,2}", word):
         return None
@@ -105,6 +111,11 @@ class Trace:
         self.previous = self.text
         self.term = None
         self.changed = now
+
+    def removed(self):
+        if not self.term:
+            return set()
+        return set(self.lex.match(self.text)).difference(self.lex.match(self.previous))
 
     def sample(self, value, now, enter=False):
         if value is None:
@@ -254,7 +265,8 @@ class EditWatcher:
         trace = self.trace
         self.cancel()
         if trace and trace.term and time.monotonic() - trace.changed >= 0.5:
-            return trace.term
+            return trace.term, trace.removed()
+        return None, set()
 
     def cancel(self):
         self.generation += 1

@@ -87,6 +87,51 @@ class Delivery(unittest.TestCase):
                 self.win.cancel()
                 self.focus.reset_mock()
 
+    def test_correction_clears_only_stale_evidence(self):
+        from edit_tracking import Trace
+        from window_hints import Snapshot, recent_model
+        for name in ["XBP1", "XBP1s"]:
+            self.win.store.word(name, "")
+        self.win.store.set("learn_edits", "1")
+        h = self.win.hints
+        h.reset(recent_model(self.win.store))
+        h.remember("比较 XBP1。", self.target)
+        h.last_context = (time.time(), Snapshot({"XBP1": 4}))
+        watcher = self.win.watcher
+        tr = watcher.trace = Trace("比较 XBP1。", h.rank.lex, 0)
+        tr.sample("比较 XBP1。", 0.1)
+        tr.sample("比较 XBP1s。", 1)
+        term, removed = watcher.finish()
+        self.win.on_correction(watcher.generation, term, removed)
+        self.assertEqual(h.prepare(None)(), {"XBP1s": 4})
+        self.assertIn("XBP1", h.rank.select(now=time.time() + 1801))
+        h.remember("XBP1 和 XBP1s", self.target)
+        self.assertIn("XBP1", h.prepare(None)())
+        tr = Trace("XBP1 和 XBP1", h.rank.lex, 0)
+        tr.sample("XBP1 和 XBP1", 0.1)
+        tr.sample("XBP1 和 XBP1s", 1)
+        self.assertFalse(tr.removed())
+
+    def test_splice(self):
+        for old, new, text, expected in [
+            ("上次 XBP1。", "上次 XBP1。补充", "XBP1", False),
+            ("XBP1", "XBP1XBP1", "XBP1", True),
+            ("前旧后", "前新后", "新", True),
+            ("前后", "前🧪\r\nβ后", "🧪\nβ", True),
+            ("旧的", "新句子外的变化", "新句子", False),
+        ]:
+            self.field.return_value = new
+            self.assertEqual(app.confirmed(self.target, old, text), expected)
+
+    def test_slow_paste_only_rechecks(self):
+        s = self.stop()
+        self.field.side_effect = ["", "", self.text]
+        with patch.object(app, "restore_clipboard") as restore:
+            self.win.complete(s, self.text, "")
+            QTest.qWait(300)
+            restore.assert_called_once()
+        self.paste.assert_called_once()
+
     def test_target_at_stop(self):
         s = self.stop()
         self.assertEqual(s.target, self.target)

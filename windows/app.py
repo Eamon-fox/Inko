@@ -52,9 +52,24 @@ def field_text(target):
 
 def confirmed(target, before, text):
     after = field_text(target)
+    if after is None or before is None:
+        return False
+
     def normalized(s):
         return s.replace("\r\n", "\n").replace("\r", "\n")
-    return after is not None and after != before and normalized(text) in normalized(after)
+
+    a, b, t = map(normalized, (before, after, text))
+    rest = len(b) - len(t)
+    if not t or a == b or not 0 <= rest <= len(a):
+        return False
+    # A valid splice leaves the same prefix and suffix outside the insertion.
+    # Count both independently for repeated text and selection replacements.
+    left = right = 0
+    while left < rest and a[left] == b[left]:
+        left += 1
+    while right < rest and a[-1-right] == b[-1-right]:
+        right += 1
+    return left + right >= rest and b.find(t, rest - right, left + len(t)) >= 0
 
 
 def verified_paste(target, before, text):
@@ -749,17 +764,21 @@ class Main(QWidget):
             else:
                 self.add_dialog(prompt=True)
 
-    def on_correction(self, generation, term):
+    def on_correction(self, generation, term, removed=None):
         if (
             self.shutting
             or generation != self.watcher.generation
             or self.store.get("learn_edits", "1") != "1"
         ):
             return
+        if removed is None:
+            trace = self.watcher.trace
+            removed = trace.removed() if trace and term and trace.term == term else set()
         self.watcher.cancel()
         if not term:
             return
         if term.casefold() in self.hints.rank.lex.terms:
+            self.hints.rank.suppress(removed, time.time())
             boost_word(self.store, self.hints.rank, term)
         else:
             self.pending_words = [term] + [
@@ -988,9 +1007,9 @@ class Main(QWidget):
         self.begin("external")
 
     def begin(self, kind, fixture=None):
-        term = self.watcher.finish()
+        term, removed = self.watcher.finish()
         if term:
-            self.on_correction(self.watcher.generation, term)
+            self.on_correction(self.watcher.generation, term, removed)
         self.suggestion.hide()
         s = Session(self, kind)
         self.session = s
@@ -1207,10 +1226,14 @@ class Main(QWidget):
                             if revision is not None:
                                 copied = True
                                 if native.paste(target, revision) and prior is not None:
-                                    def verify():
+                                    def verify(retry=True):
                                         if self.session is not s:
                                             return
                                         recipient = verified_paste(target, prior, text)
+                                        if recipient is None and retry:
+                                            # Never repeat the paste, only the read.
+                                            QTimer.singleShot(125, lambda: verify(False))
+                                            return
                                         verified = recipient is not None
                                         if verified:
                                             s.target = recipient
@@ -1218,7 +1241,7 @@ class Main(QWidget):
                                             restore_clipboard(original, revision)
                                         self.record_result(s, text, note, before, verified,
                                                            revision == clipboard_revision(), False)
-                                    QTimer.singleShot(200, verify)
+                                    QTimer.singleShot(75, verify)
                                     return
                 except Exception:
                     # A timeout may mean the editor already accepted the paste.

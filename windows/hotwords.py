@@ -1,9 +1,26 @@
 """Bounded, local hints. The model receives dictionary spellings and weights only."""
 
 import re
+from pathlib import Path
 import time
 import math
 from collections import Counter, deque
+
+
+def starter_words():
+    # Packaged desktop app, source checkout, or the standalone mobile module.
+    root = Path(__file__).resolve().parent
+    path = root / "lab.txt"
+    if not path.is_file():
+        path = root.parent / "shared" / "lab.txt"
+    if not path.is_file():
+        return ()
+    return tuple(path.read_text(encoding="utf-8").splitlines())
+
+
+STARTER = starter_words()
+# Only match the spelling actually seen. Do not turn millimetres into millimolar.
+UNIT_KEYS = frozenset("mm nm pm um μm cm ml μl ul nl mg ng pg μg ug mv mw ms min".split())
 
 MAX_TERMS = 30
 BUDGET = 200
@@ -75,20 +92,38 @@ class Lexicon:
                     p.append(term)
 
     def match(self, text):
-        # Each starting position walks at most one 32-character path.
-        s = text[-2800:].casefold()
+        # Walk from left to right, consuming only the longest complete match.
+        # Keep the original spelling for units, including after a number.
+        original = text[-2800:]
+        folded = original.casefold()
+        s = folded if len(folded) == len(original) else original
         found = {}
+        end = 0
         for i, c in enumerate(s):
-            if c not in self.trie or (i and latin(c) and latin(s[i - 1])):
+            if i < end:
                 continue
-            node = self.trie
+            c = c if s is folded else c.casefold()
+            if c not in self.trie:
+                continue
+            joined = i and latin(c) and latin(s[i - 1])
+            if joined and not s[i - 1].isdigit():
+                continue
+            node, best = self.trie, None
             for j in range(i, min(i + 36, len(s))):
-                node = node.get(s[j])
-                if node is None:
+                node = node.get(s[j] if s is folded else s[j].casefold())
+                if not node:
                     break
-                if None in node and not (latin(s[j]) and j + 1 < len(s) and latin(s[j + 1])):
-                    found[node[None]] = i
-        return sorted(found, key=lambda w: (-found[w], -len(w), w))[:64]
+                term = node.get(None)
+                if not term or (latin(s[j]) and j + 1 < len(s) and latin(s[j + 1])):
+                    continue
+                unit = term.casefold() in UNIT_KEYS
+                if (joined and not unit) or (unit and original[i:j + 1] != term):
+                    continue
+                best = term, j + 1
+            if best:
+                word, end = best
+                found[word] = i
+        return sorted(found, key=found.get, reverse=True)[:64]
 
     def scene(self, title):
         return list(
@@ -102,15 +137,21 @@ class Lexicon:
 
 
 class Ranking:
-    def __init__(self, words):
+    def __init__(self, words, starter=()):
         self.lex = Lexicon(words)
+        self.starter = [w for w in starter if self.lex.terms.get(w.casefold()) == w]
         self.entries = deque()
         self.freq = Counter()
+        self.superseded = {}
         self.last = {}
         self.edits = {}
         self.ranked = []
         self.recent = ()
         self.last_refresh = 0
+
+    def suppress(self, removed, now):
+        self.superseded = {w: t for w, t in self.superseded.items() if t > now}
+        self.superseded.update((w, now + 1800) for w in removed)
 
     def observe(self, text, stamp, corrected=False):
         self.observe_terms(self.lex.match(text), stamp, corrected)
@@ -121,6 +162,7 @@ class Ranking:
         self.entries.append((stamp, hits))
         self.freq.update(hits)
         for w in hits:
+            self.superseded.pop(w, None)
             self.last[w] = stamp
             if corrected:
                 self.edits[w] = stamp
@@ -149,11 +191,15 @@ class Ranking:
     def select(self, title="", visible="", now=None):
         # Snapshot lists are immutable during selection. No scans over unrelated words.
         now = time.time() if now is None else now
-        visible_hits = self.lex.match(title[:350] + "\n" + visible[-2300:])
-        scene = self.lex.scene(title[:350])
+        visible_hits = self.lex.match(title[:350] + "\n" + visible[-2300:]) if title or visible else []
+        scene = self.lex.scene(title[:350]) if title else []
         ranked = [w for w in self.ranked if now - self.last.get(w, 0) < 30 * DAY]
         confirmed = [w for w in ranked if now - self.edits.get(w, 0) < 7 * DAY]
         recent = [w for w in self.recent if now - self.last.get(w, 0) < 1800]
         scene.sort(key=lambda w: ranked.index(w) if w in ranked else 99)
-        groups = [(visible_hits, 4), (confirmed[:6], 4), (recent, 3), (scene[:12], 2), (ranked[:22], 2)]
-        return bounded((term, weight) for pool, weight in groups for term in pool)
+        groups = [(confirmed[:6], 4), (visible_hits, 4), (recent, 3), (scene[:12], 2), (ranked[:22], 2)]
+        if not (ranked or visible_hits or scene):
+            groups.append((self.starter[:6], 2))
+        excluded = self.superseded
+        return bounded((term, weight) for pool, weight in groups for term in pool
+                       if not excluded or excluded.get(term, 0) <= now)
