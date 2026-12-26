@@ -1,0 +1,150 @@
+import AVFoundation
+import Cocoa
+import CryptoKit
+
+let args = CommandLine.arguments
+func finish(_ s: String, _ c: Int32 = 0) -> Never {
+  print(s)
+  exit(c)
+}
+if args.contains("--test-clipboard") {
+func checkBoard() {
+  let p = NSPasteboard.withUniqueName()
+  defer { p.releaseGlobally() }
+  let one = NSPasteboardItem(), two = NSPasteboardItem()
+  one.setString("old", forType:.string)
+  one.setData(Data([0,128,255]),forType:.init("local.test.binary"))
+  two.setString("second",forType:.string)
+  p.clearContents()
+  precondition(p.writeObjects([one,two]))
+  let x = Clipboard("声笺\n长文字",preserving:true,board:p)!
+  precondition(p.string(forType:.string)=="声笺\n长文字")
+  precondition(x.restore())
+  precondition(p.pasteboardItems?.count==2)
+  precondition(p.pasteboardItems?[0].data(forType:.init("local.test.binary"))==Data([0,128,255]))
+  precondition(p.pasteboardItems?[1].string(forType:.string)=="second")
+  let y = Clipboard("draft",preserving:true,board:p)!
+  p.clearContents()
+  p.setString("new",forType:.string)
+  precondition(!y.restore() && p.string(forType:.string)=="new")
+  let z = Clipboard("no focus",preserving:false,board:p)!
+  precondition(!z.restore() && p.string(forType:.string)=="no focus")
+  print("clipboard tests passed")
+}
+checkBoard()
+  finish("OK clipboard")
+}
+if args.contains("--test-hints") {
+  let names = ["DeepSeek", "config.yaml", "API", "RNA", "PPT", "Codex", "RTCB", "项目名"]
+  let r = Ranking(names, [], [:], [])
+  precondition(r.select("", "OpenAPI Api2").isEmpty)
+  precondition(r.select("", "调用api和项目名") == ["API":4, "项目名":4])
+  precondition(r.select("Code")["config.yaml"] == 2 && r.select("Code")["RNA"] == nil)
+  precondition(r.select("Zotero")["RNA"] == 2 && r.select("PowerPoint")["PPT"] == 2)
+  let base = "请先帮我看看迪普西克的价格。"
+  let after = base.replacingOccurrences(of:"迪普西克",with:"DeepSeek")
+  let cases: [(String,String,String?)] = [
+    (base,after,"DeepSeek"), ("研究一下 RTC 的问题","研究一下 RTCB 的问题","RTCB"),
+    ("请再看看 RTC。","请再看看 RTCB。","RTCB"),
+    ("打开 config.yam 文件","打开 config.yaml 文件","config.yaml"),
+    ("这个 Open AI 的模型如何","这个 OpenAI 的模型如何","OpenAI"),
+    ("把这个换成深度模型。","把这个换成QwenMax。","QwenMax"),
+    (base,base + " DeepSeek",nil), (base,"换一整个句子。",nil),
+    (base,"请先帮我看看sk-TestExample的价格。",nil), (base,"",nil),
+    ("请分析RTC","请分析RTC and more",nil)]
+  for (i,c) in cases.enumerated() {
+    precondition(CorrectionTrace.replacement(c.0,c.1,r.lex) == c.2, "correction case \(i)")
+  }
+  var trace = CorrectionTrace(base,r.lex,0)
+  precondition(trace.sample("前段"+base+"后段",0.1))
+  precondition(trace.sample("前段"+after+"后段",2) && trace.term == "DeepSeek" && trace.deadline == 17)
+  precondition(trace.sample("前段"+base+"后段",3) && trace.term == nil)
+  precondition(!trace.sample("改变"+base+"后段",4))
+  let many = (0..<1600).map { "词典\($0)" }
+  let selected = Ranking(many,[],[:],many).select("",many.suffix(100).joined(separator:" "))
+  precondition(selected["词典1599"] == 4 && selected.count <= 30 && selected.keys.reduce(0) { $0+$1.utf8.count+3 } <= 200)
+  let boost = Ranking(names,[],["Codex":Date()],[])
+  precondition(boost.select()["Codex"] == 4 && boost.select(now:Date().addingTimeInterval(8*86400))["Codex"] == 2)
+  finish("OK profiles, limits, corrections, undo, expiry")
+}
+if args.contains("--import-key") {
+  do {
+    let key = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    try Vault.save(key)
+    guard try Vault.key() == key else { throw Issue("无法验证") }
+    finish("Keychain verified")
+  } catch { finish(error.localizedDescription, 1) }
+}
+if args.contains("--test-cloud") {
+  do {
+    let bytes = FileHandle.standardInput.readDataToEndOfFile()
+    guard !bytes.isEmpty, bytes.count <= 600000 else { finish("invalid audio", 2) }
+    let words = try Local.words()
+    let client = Stream(key: try Vault.key())
+    var t = 0.0
+    let rank = Ranking(words, try Local.entries(), try Local.priorities(), Local.preferred)
+    client.start(HintSnapshot(rank.select()), true) { outcome in
+      switch outcome {
+      case .success(let result):
+        let dt = ProcessInfo.processInfo.systemUptime - t
+        finish(
+          "OK terms=\(client.termCount) inputTokens=\(client.inputTokens ?? -1) tail=\(String(format:"%.3f",dt))s response=\(result.prefix(140))"
+        )
+      case .failure(let error): finish(error.localizedDescription, 1)
+      }
+    }
+    Task { @MainActor in
+      for i in stride(from: 0, to: bytes.count, by: 2560) {
+        try await Task.sleep(nanoseconds: 80_000_000)
+        client.push(bytes.subdata(in: i..<min(i + 2560, bytes.count)))
+      }
+      t = ProcessInfo.processInfo.systemUptime
+      client.finish()
+    }
+    dispatchMain()
+  } catch { finish(error.localizedDescription, 1) }
+}
+if args.contains("--check") {
+  let names = try Local.words()
+  let configured = (try? Vault.key()) != nil
+  let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+  print(
+    "dictionary=\(names.count) key=\(configured) mic=\(mic.rawValue) AX=\(AXIsProcessTrusted())"
+  )
+  let text = "  ppt.py，迪普西克\n\n  time out"
+  let entries = [Entry(text: text, delay: 0.2, note: "test")]
+  guard let key = try? Vault.historyKey() else {
+    finish("Keychain not available in this session", 2)
+  }
+  let cipher = try AES.GCM.seal(JSONEncoder().encode(entries), using: key)
+  let back = try JSONDecoder().decode([Entry].self, from: AES.GCM.open(cipher, using: key))
+  precondition(back.first?.text == text)
+  let keys = Keys()
+  var toggles = 0
+  keys.onToggle = { toggles += 1 }
+  func testEvent(_ type: CGEventType, _ key: CGKeyCode, _ flags: CGEventFlags) {
+    let e = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)!
+    e.flags = flags
+    _ = keys.handle(type, e)
+  }
+  let flag: CGEventFlags = keys.key == 63 ? .maskSecondaryFn : .maskAlternate
+  for combo in [false, true, false] {
+    testEvent(.flagsChanged, CGKeyCode(keys.key), flag)
+    if combo { testEvent(.keyDown, 49, flag) }
+    testEvent(.flagsChanged, CGKeyCode(keys.key), [])
+  }
+  RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+  precondition(toggles == 2)
+  finish("checks: hotkey chord exclusion, history roundtrip OK")
+}
+let app = NSApplication.shared
+if NSRunningApplication.runningApplications(withBundleIdentifier: "local.voiceink.mac").contains(
+  where: { $0.processIdentifier != getpid() })
+{
+  exit(0)
+}
+let desk = Desk()
+app.setActivationPolicy(.accessory)
+app.delegate = desk
+app.run()

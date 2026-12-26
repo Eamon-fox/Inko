@@ -1,0 +1,20 @@
+[Unit]
+Description=VoiceInk iPhone dictation relay
+After=network.target
+
+[Service]
+WorkingDirectory=%h/apps/voiceink
+ExecStart=%h/apps/voiceink/.venv/bin/python -B server.py
+Restart=on-failure
+RestartSec=4
+UMask=0077
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=420M
+TasksMax=48
+TimeoutStopSec=55
+
+[Install]
+WantedBy=default.target
