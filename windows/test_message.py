@@ -18,6 +18,7 @@ class Socket:
         self.queue = queue.Queue()
         self.mode = mode
         self.audio = []
+        self.actions = []
 
     def getstatus(self):
         return 101
@@ -30,9 +31,12 @@ class Socket:
 
     def send(self, data):
         msg = json.loads(data)
+        self.actions.append(msg["header"]["action"])
         if msg["header"]["action"] == "run-task":
             self.request = msg["payload"]
-            if self.mode == "denied":
+            if self.mode == "unexpected":
+                self.queue.put(dict(header=dict(event="task-finished")))
+            elif self.mode == "denied":
                 self.queue.put(dict(header=dict(event="task-failed", error_code="AccessDenied")))
             else:
                 self.queue.put(dict(header=dict(event="task-started")))
@@ -89,6 +93,32 @@ class MessageTests(unittest.TestCase):
             stream.finish(2)
         self.assertEqual(baseline.request["model"], "qwen-audio-3.1-asr-flash-message")
         self.assertEqual(custom.request, dict(baseline.request, model=model))
+
+    def test_connection_checks_task_start_without_audio(self):
+        for mode in ("ok", "denied", "unexpected"):
+            fake = Socket(mode)
+            stream = CloudStream("fake", {"Private": 4}, model="Example", probe_only=True,
+                                 connector=lambda *a, **k: fake)
+            self.assertTrue(stream.done.wait(2))
+            self.assertEqual(stream.ok, mode == "ok")
+            self.assertEqual(fake.actions, ["run-task"])
+            self.assertEqual(fake.request["model"], "Example")
+            self.assertNotIn("vocabulary", fake.request["parameters"])
+            self.assertEqual(fake.audio, [])
+            self.assertEqual(stream.key, "")
+            if mode == "denied":
+                self.assertIn("权限", stream.error)
+
+    def test_connection_redacts_errors(self):
+        import websocket
+        for status, hint in [(401, "密钥"), (403, "权限"), (429, "频繁")]:
+            def deny(*args, **kwargs):
+                raise websocket.WebSocketBadStatusException("private", status)
+            stream = CloudStream("fake", probe_only=True, connector=deny)
+            self.assertTrue(stream.done.wait(2))
+            self.assertFalse(stream.ok)
+            self.assertIn(hint, stream.error)
+            self.assertNotIn("private", stream.error)
 
     def test_stop(self):
         for mode, reason in [("denied", "权限"), ("hang", "超时"), ("cancel", "")]:

@@ -40,13 +40,50 @@ if args.contains("--test-development") {
 if args.contains("--test-setup") {
   NSApplication.shared.setActivationPolicy(.prohibited)
   for phase in [Phase.idle, .listening, .busy] {
-    for ready in [false, true] {
-      let image = MenuBarIcon.image(phase: phase, ready: ready, development: false)
+    for development in [false, true] {
+      let image = MenuBarIcon.image(phase: phase, development: development)
       precondition(image.size == NSSize(width: 18, height: 18) && image.isTemplate)
       precondition(image.tiffRepresentation != nil)
     }
   }
   precondition(Home.keyURL.host == "bailian.console.aliyun.com" && Home.keyURL.path.hasPrefix("/cn-beijing/"))
+  final class TestKeyField: NSTextView {
+    let board = NSPasteboard.withUniqueName()
+    var pastes = 0
+    override func paste(_ sender: Any?) {
+      pastes += 1
+      if let string = board.string(forType: .string) { insertText(string, replacementRange: selectedRange()) }
+    }
+  }
+  let window = InkoWindow(contentRect: .init(x: 0, y: 0, width: 480, height: 90),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+  let field = TestKeyField(frame: window.contentView!.bounds)
+  field.isFieldEditor = true
+  window.contentView?.addSubview(field)
+  precondition(window.makeFirstResponder(field))
+  let sample = "sk-" + String(repeating: "a", count: 24)
+  field.board.setString(sample, forType: .string)
+  func command(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) -> Bool {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+        charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+    return window.performKeyEquivalent(with: event)
+  }
+  field.string = "old"
+  precondition(command("a", 0))
+  precondition(command("v", 9) && field.pastes == 1 && field.string == sample)
+  precondition(!command("v", 9, [.command, .control]) && field.pastes == 1)
+  let secure = NSSecureTextField(frame: window.contentView!.bounds)
+  window.contentView?.addSubview(secure)
+  secure.stringValue = "old"
+  precondition(window.makeFirstResponder(secure))
+  precondition(command("a", 0))
+  let editor = window.firstResponder as! NSTextView
+  precondition(editor.selectedRange().length == 3)
+  precondition(editor.readSelection(from: field.board) && editor.string == sample)
+  field.board.releaseGlobally()
+  precondition((try? Vault.checkedKey(" " + sample + "\n")) == sample)
+  precondition((try? Vault.checkedKey("invalid")) == nil)
   let desk = Desk()
   desk.previouslyTrusted = true
   desk.applyPermissions(trust: false, listening: false, mic: .denied, input: true, paused: false)
@@ -96,6 +133,21 @@ if args.contains("--test-model") {
   precondition(baseline["model"] as? String == SpeechModel.defaultID)
   payload["model"] = SpeechModel.defaultID
   precondition(NSDictionary(dictionary: payload).isEqual(to: baseline))
+  let params = first.runPayload(words: HintSnapshot(), polish: true)["parameters"] as! [String: Any]
+  precondition(params["vocabulary"] == nil)
+  let event = try Stream.decode(Data(#"{"header":{"event":"task-started"}}"#.utf8))
+  precondition(event.0 == "task-started")
+  for (code, hint) in [("InvalidApiKey", "密钥"), ("AccessDenied", "权限"),
+                       ("ModelNotFound", "模型 ID"), ("Throttling", "频繁"), ("QuotaExceeded", "额度")] {
+    let reply = ["header": ["event": "task-failed", "error_code": code, "error_message": "private"]]
+    do {
+      _ = try Stream.decode(JSONSerialization.data(withJSONObject: reply))
+      preconditionFailure("Rejected task accepted")
+    } catch let error as Issue {
+      precondition(error.reason.contains(hint) && !error.reason.contains("private"))
+    }
+  }
+  precondition(Stream.rejection("", status: 401).reason.contains("密钥"))
   first.cancel()
   next.cancel()
   defaults.set("bad id", forKey: SpeechModel.key)

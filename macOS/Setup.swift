@@ -180,11 +180,11 @@ extension Home {
           }
         }
         Divider()
-        step("阿里云百炼 · 北京地域", d.hasKey ? "已读取，试写可验证模型和额度" :
+        step("阿里云百炼 · 北京地域", d.hasKey ? "已读取，可测试连接或试写" :
                d.keyIssue ?? "填写 API Key，用于云端语音识别", done: d.hasKey) {
           Button("模型设置") { d.page = 3 }
         }
-        if !d.hasKey && !d.useInstalledKey { keyEditor }
+        keyEditor
         Divider()
         step("辅助功能", d.accessHint, done: d.trusted && (d.access || d.hotkeyPaused)) {
           if !d.trusted || (!d.access && !d.hotkeyPaused) { Button("打开辅助功能") { d.allowAccess() } }

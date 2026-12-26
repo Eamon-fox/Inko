@@ -3,6 +3,22 @@ import Cocoa
 import ServiceManagement
 import SwiftUI
 
+// The menu-bar app has no Edit menu to dispatch standard text shortcuts.
+final class InkoWindow: NSWindow {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if super.performKeyEquivalent(with: event) { return true }
+    guard event.type == .keyDown,
+      event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+      let editor = firstResponder as? NSTextView else { return false }
+    switch event.charactersIgnoringModifiers?.lowercased() {
+    case "v" where editor.isEditable: editor.paste(nil)
+    case "a" where editor.isSelectable: editor.selectAll(nil)
+    default: return false
+    }
+    return true
+  }
+}
+
 final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDelegate {
   let development = AppProfile.current == .development
   @Published var hotkeyPaused = false
@@ -69,7 +85,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     updateIcon()
     do { words = try Local.words() } catch { dictOK = false }
     refreshData()
-    window = NSWindow(
+    window = InkoWindow(
       contentRect: NSRect(x: 0, y: 0, width: 784, height: 522),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
@@ -268,7 +284,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   }
   func updateIcon() {
     guard item != nil else { return }
-    item.button?.image = MenuBarIcon.image(phase: phase, ready: ready, development: development)
+    item.button?.image = MenuBarIcon.image(phase: phase, development: development)
     item.button?.toolTip = AppProfile.current.title + " · " + (ready ? keyName + " 口述" : readinessMessage)
   }
   @objc func clicked() {
@@ -502,6 +518,9 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
 struct Home: View {
   @ObservedObject var d: Desk
   @State var secret = ""
+  @State private var probe: Stream?
+  @State private var connectionNote = ""
+  @State private var connectionOK = false
   @State private var modelDraft = SpeechModel.saved()
   @State var word = ""
   @State var search = ""
@@ -583,7 +602,16 @@ struct Home: View {
       }.padding(28).padding(.top, 12).frame(
         maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }.frame(minWidth: 730, minHeight: 490).tint(accent)
+      .onChange(of: secret) { resetConnection() }
+      .onChange(of: modelDraft) { resetConnection() }
+      .onChange(of: d.modelID) { resetConnection() }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: d.window)) { _ in
+        resetConnection()
+      }
+      .onChange(of: d.useInstalledKey) { resetConnection() }
+      .onChange(of: noPolish) { resetConnection() }
       .onChange(of: d.page) { _, page in
+        resetConnection()
         if page != Desk.guidePage { d.endTest() }
       }
   }
@@ -697,13 +725,72 @@ struct Home: View {
   }
   static let keyURL = URL(string: "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key")!
 
+  private func resetConnection() {
+    probe?.cancel()
+    probe = nil
+    connectionNote = ""
+    connectionOK = false
+  }
+  private func testConnection() {
+    resetConnection()
+    guard let model = SpeechModel.normalized(d.page == 3 ? modelDraft : d.modelID) else {
+      connectionNote = "请先填写有效的模型 ID"
+      return
+    }
+    do {
+      let draft = !secret.isEmpty && !d.useInstalledKey
+      let key = try draft ? Vault.checkedKey(secret) : d.readKey()
+      let client = Stream(key: key, modelID: model)
+      let changedModel = model != d.modelID
+      let saveHint = draft && changedModel ? "请保存密钥和模型。" : draft ? "请保存密钥。" :
+        changedModel ? "请保存模型。" : "当前模型已接受请求。"
+      probe = client
+      client.testConnection(polish: !noPolish) { [weak client] result in
+        guard let client, probe === client else { return }
+        probe = nil
+        switch result {
+        case .success:
+          connectionOK = true
+          connectionNote = "连接成功。" + saveHint
+        case .failure(let error):
+          connectionNote = (error as? Issue)?.reason ?? "连接失败，请检查网络后重试"
+        }
+      }
+    } catch { connectionNote = error.localizedDescription }
+  }
   var keyEditor: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if !d.useInstalledKey { keyInput }
+      HStack {
+        Button(probe == nil ? "测试连接" : "取消测试") {
+          if probe == nil { testConnection() } else { resetConnection() }
+        }.disabled(d.active && probe == nil)
+        Text(probe == nil ? "只测试识别连接，不录音。" : "正在连接阿里云百炼…")
+          .font(.caption).foregroundStyle(.secondary)
+        Spacer()
+        Link("去阿里云获取 API Key ↗", destination: Self.keyURL)
+          .help("打开阿里云百炼北京地域的 API Key 管理页")
+          .fixedSize()
+      }
+      if !connectionNote.isEmpty {
+        Text(connectionNote).font(.callout).foregroundStyle(connectionOK ? Color.green : Color.red)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+  private var keyInput: some View {
     HStack {
       SecureField(d.hasKey ? "密钥已存入钥匙串，留空沿用" : "填写阿里云百炼 API Key", text: $secret).textFieldStyle(
         .roundedBorder)
+      Button("粘贴") {
+        resetConnection()
+        do {
+          secret = try Vault.checkedKey(NSPasteboard.general.string(forType: .string) ?? "")
+        } catch { connectionNote = "请先复制完整的阿里云百炼 API Key（以 sk- 开头）。" }
+      }.help("用剪贴板中的密钥替换输入内容，不会自动保存")
       Button("保存密钥") {
         do {
-          try Vault.save(secret.trimmingCharacters(in: .whitespacesAndNewlines))
+          try Vault.save(secret)
           secret = ""
           d.refreshData()
           d.trialSucceeded = false
@@ -711,10 +798,7 @@ struct Home: View {
           d.updateIcon()
           d.message = d.hasKey ? "密钥已保存" : d.readinessMessage
         } catch { d.message = error.localizedDescription }
-      }.disabled(secret.isEmpty)
-      Link("去阿里云获取 API Key ↗", destination: Self.keyURL)
-        .help("打开阿里云百炼北京地域的 API Key 管理页")
-        .fixedSize()
+      }.disabled(secret.isEmpty || probe != nil)
     }
   }
   var config: some View {
@@ -763,9 +847,8 @@ struct Home: View {
         if d.useInstalledKey {
           Text(d.hasKey ? "已连接正式版钥匙串，听写按实际用量计费。" : "未读取到密钥。可关闭上方选项，单独填写开发版密钥。")
             .font(.caption).foregroundStyle(.secondary)
-        } else {
-          keyEditor
         }
+        keyEditor
         VStack(alignment: .leading, spacing: 5) {
           HStack {
             Text("模型 ID")

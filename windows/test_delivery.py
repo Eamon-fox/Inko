@@ -41,6 +41,47 @@ class Delivery(unittest.TestCase):
         self.field = ctx.enter_context(patch.object(app, "field_text", return_value=""))
         self.text = "第一段。\n换窗口后继续说。"
 
+    def test_connection_draft_saved_cancel_and_timeout(self):
+        w = self.win
+        w.to_cloud()
+        saved = "sk-" + "a" * 24
+        draft = "sk-" + "b" * 24
+        w.store.set("key", saved)
+        with patch.object(app, "CloudStream") as cloud, patch.object(app, "QApplication") as qt:
+            w.secret.setText("invalid")
+            w.connection_btn.click()
+            cloud.assert_not_called()
+            qt.clipboard().text.return_value = "  " + draft + "\n"
+            w.key_paste.click()
+            self.assertEqual(w.secret.text(), draft)
+            w.model_combo.setEditText("Example")
+            w.connection_btn.click()
+            cloud.assert_called_once_with(draft, polish=w.polish_toggle.isChecked(),
+                                          model="Example", probe_only=True)
+            client = cloud.return_value
+            client.done.is_set.return_value = True
+            client.ok = True
+            w.poll_probe()
+            self.assertIn("请保存", w.connection_info.text())
+            self.assertEqual(w.store.get("key"), saved)
+            self.assertNotEqual(w.model_id, "Example")
+            w.secret.clear()
+            self.assertNotIn("成功", w.connection_info.text())
+            w.connection_btn.click()
+            self.assertEqual(cloud.call_args.args[0], saved)
+            w.model_combo.setEditText("Other")
+            client.cancel.assert_called_once()
+            w.poll_probe()
+            self.assertNotIn("成功", w.connection_info.text())
+            w.connection_btn.click()
+            client.done.is_set.return_value = False
+            w.probe_deadline = 0
+            w.poll_probe()
+            self.assertIn("超时", w.connection_info.text())
+            self.assertFalse(w.probe_timer.isActive())
+            self.assertIsNone(w.session)
+            app.sd.RawInputStream.assert_not_called()
+
     def stop(self):
         self.win.toggle()
         self.focus.assert_not_called()

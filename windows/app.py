@@ -1,7 +1,7 @@
 import sys, os, time, threading, traceback, math, wave, queue, difflib, datetime
 from pathlib import Path
 from engine import Whisper, LocalWriter, tidy, checked, voiced, ROOT, np
-from message_asr import MODEL, CloudStream, normalized_model, suspicious
+from message_asr import MODEL, CloudStream, normalized_model, suspicious, valid_key
 from window_hints import WindowHints, recent_model, Snapshot, boost_word
 from edit_tracking import EditWatcher, read_field, field_value
 from hotwords import MAX_TERMS
@@ -461,7 +461,7 @@ class Main(QWidget):
             mic = "上次未能录音。检查麦克风权限，在设置中更换输入设备后再试。"
         self.check_labels["麦克风"].setText(mic)
         if self.mode == 2:
-            engine = "已配置阿里云百炼密钥，试写可验证模型和额度。" if self.store.get("key") else "缺少阿里云百炼密钥，请打开识别设置。"
+            engine = "已保存密钥，可在识别设置中测试连接。" if self.store.get("key") else "缺少阿里云百炼密钥，请打开识别设置。"
         else:
             engine = self.backend_msg + "。本机识别需要 Whisper small，也可在设置中选择千问 Message。"
         self.check_labels["识别方式"].setText(engine)
@@ -546,7 +546,8 @@ class Main(QWidget):
         self.secret.setClearButtonEnabled(False)
         self.key_link = btn("去阿里云获取 API Key ↗", lambda: QDesktopServices.openUrl(QUrl(KEY_URL)), "link")
         self.key_link.setToolTip("打开阿里云百炼北京地域的 API Key 管理页")
-        cfg.addLayout(row(self.secret, self.key_link))
+        self.key_paste = btn("粘贴", self.paste_key, "link")
+        cfg.addLayout(row(self.secret, self.key_paste, self.key_link))
         self.model_row = QWidget()
         model_layout = box(self.model_row, False)
         model_layout.addWidget(label("模型 ID", 15, INK, 600))
@@ -560,6 +561,16 @@ class Main(QWidget):
         self.show_model_id()
         model_layout.addWidget(self.model_combo, 1)
         cfg.addWidget(self.model_row)
+        self.probe = None
+        self.probe_timer = QTimer(self)
+        self.probe_timer.timeout.connect(self.poll_probe)
+        self.connection_row = QWidget()
+        connection_layout = box(self.connection_row, False)
+        self.connection_btn = btn("测试连接", self.test_connection)
+        self.connection_info = label("", 13, GRAY, 400, True)
+        connection_layout.addWidget(self.connection_btn)
+        connection_layout.addWidget(self.connection_info, 1)
+        cfg.addWidget(self.connection_row)
         self.polish_toggle = QCheckBox("千问原生润色（去掉语气词、重复和口误）")
         self.words_toggle = QCheckBox("动态热词 · 按近期使用和手动纠正选词，每次最多 30 条")
         self.context_toggle = QCheckBox("参考最近写入的窗口，仅发送匹配的词典词条")
@@ -574,6 +585,9 @@ class Main(QWidget):
         ]:
             toggle.setChecked(self.store.get(k, "1") == "1")
             cfg.addWidget(toggle)
+        self.secret.textChanged.connect(self.reset_probe)
+        self.model_combo.currentTextChanged.connect(self.reset_probe)
+        self.polish_toggle.toggled.connect(self.reset_probe)
         self.models.currentIndexChanged.connect(self.describe)
         self.describe()
         self.device = QComboBox()
@@ -638,7 +652,67 @@ class Main(QWidget):
             self.model_combo.addItem(self.model_id)
         self.model_combo.setCurrentIndex(self.model_combo.count() - 1)
 
+    def reset_probe(self):
+        self.probe_timer.stop()
+        if self.probe:
+            self.probe.cancel()
+            self.probe = None
+        self.connection_btn.setText("测试连接")
+        self.connection_info.setText("只测试识别连接，不录音。")
+        self.connection_info.setStyleSheet(f"color: {GRAY};")
+
+    def show_connection(self, message, ok=False):
+        self.reset_probe()
+        self.connection_info.setStyleSheet("color: #277461;" if ok else f"color: {RED};")
+        self.connection_info.setText(message)
+
+    def paste_key(self):
+        value = QApplication.clipboard().text().strip()
+        if not valid_key(value):
+            self.show_connection("请先复制完整的阿里云百炼 API Key（以 sk- 开头）。")
+            return
+        self.reset_probe()
+        self.secret.setText(value)
+
+    def test_connection(self):
+        if self.probe:
+            self.reset_probe()
+            return
+        if self.session:
+            self.show_connection("请先结束口述。")
+            return
+        model = normalized_model(self.model_combo.currentText())
+        if not model:
+            self.show_connection("请先填写有效的模型 ID")
+            return
+        draft = self.secret.text()
+        key = draft.strip() if draft else self.store.get("key")
+        if not key or not valid_key(key):
+            self.show_connection("请先填写有效的阿里云百炼 API Key")
+            return
+        self.reset_probe()
+        self.probe = CloudStream(key, polish=self.polish_toggle.isChecked(), model=model, probe_only=True)
+        self.probe_deadline = time.monotonic() + 8
+        self.connection_btn.setText("取消测试")
+        self.connection_info.setText("正在连接阿里云百炼…")
+        self.probe_timer.start(100)
+
+    def poll_probe(self):
+        client = self.probe
+        if not client:
+            return
+        if client.done.is_set():
+            self.probe = None
+            if client.ok:
+                changed = self.secret.text() or self.model_combo.currentText().strip() != self.model_id or self.mode != 2
+                self.show_connection("连接成功。请保存设置。" if changed else "连接成功，当前模型已接受请求。", True)
+            else:
+                self.show_connection(client.error)
+        elif time.monotonic() >= self.probe_deadline:
+            self.show_connection("连接超时，请检查网络后重试")
+
     def describe(self):
+        self.reset_probe()
         idx = self.models.currentIndex()
         self.modelinfo.setText(
             [
@@ -649,6 +723,8 @@ class Main(QWidget):
         )
         self.secret.setVisible(idx == 2)
         self.key_link.setVisible(idx == 2)
+        self.key_paste.setVisible(idx == 2)
+        self.connection_row.setVisible(idx == 2)
         self.model_row.setVisible(idx == 2)
         self.polish_toggle.setVisible(idx == 2)
         self.words_toggle.setVisible(idx == 2)
@@ -678,7 +754,7 @@ class Main(QWidget):
             self.secret.setFocus()
             self.notice(self.statuscfg.text())
             return
-        if mode == 2 and key and not re.fullmatch(r"sk-[A-Za-z0-9_.-]{10,300}", key):
+        if mode == 2 and self.secret.text() and not valid_key(key):
             self.statuscfg.setText("请检查密钥格式，以 sk- 开头。")
             self.secret.setFocus()
             self.notice(self.statuscfg.text())
@@ -757,6 +833,8 @@ class Main(QWidget):
             self.tray.show()
 
     def switch(self, i):
+        if i != 3:
+            self.reset_probe()
         if i == 4:
             if self.session:
                 self.feedback.setText("请先结束口述再进行诊断。")
@@ -1521,6 +1599,7 @@ class Main(QWidget):
             self.fail(self.session, "已取消")
 
     def closeEvent(self, e):
+        self.reset_probe()
         self.test_timer.stop()
         if self.shutting:
             e.accept()
@@ -1533,6 +1612,7 @@ class Main(QWidget):
             self.quit()
 
     def quit(self):
+        self.reset_probe()
         self.shutting = True
         self.watcher.cancel()
         self.suggestion.hide()

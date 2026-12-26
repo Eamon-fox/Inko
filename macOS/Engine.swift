@@ -63,10 +63,15 @@ enum Vault {
     else { throw Issue(missingKey) }
     return key
   }
-  static func save(_ key: String) throws {
+  static func checkedKey(_ value: String) throws -> String {
+    let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard key.range(of: "^sk-[a-zA-Z0-9_.-]{10,300}$", options: .regularExpression) != nil else {
       throw Issue("请检查密钥格式")
     }
+    return key
+  }
+  static func save(_ value: String) throws {
+    let key = try checkedKey(value)
     try put("dashscope", Data(key.utf8))
   }
   static func historyKey() throws -> SymmetricKey {
@@ -202,11 +207,36 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     case .string(let s): data = Data(s.utf8)
     @unknown default: throw Issue("未知响应")
     }
+    return try Self.decode(data)
+  }
+  static func decode(_ data: Data) throws -> (String, [String: Any]) {
     guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
       let h = json["header"] as? [String: Any], let event = h["event"] as? String
     else { throw Issue("返回格式错误") }
-    if event == "task-failed" { throw Issue("阿里云百炼请求失败，请检查模型 ID、密钥和额度") }
+    if event == "task-failed" {
+      throw rejection(h["error_code"] as? String ?? "")
+    }
     return (event, json["payload"] as? [String: Any] ?? [:])
+  }
+  // Report only local descriptions. Never surface raw server replies or headers.
+  static func rejection(_ code: String, status: Int? = nil) -> Issue {
+    let lower = code.lowercased()
+    if status == 429 || lower.contains("throttl") || lower.contains("ratelimit") {
+      return Issue("请求过于频繁，请稍后重试")
+    }
+    if status == 402 || lower.contains("quota") || lower.contains("arrear") || lower.contains("balance") {
+      return Issue("请检查阿里云百炼账户余额和模型额度")
+    }
+    if status == 401 || lower.contains("apikey") || lower.contains("authentication") {
+      return Issue("密钥验证失败，请确认使用北京地域的完整 API Key")
+    }
+    if status == 403 || ["auth", "access", "denied", "permission"].contains(where: lower.contains) {
+      return Issue("没有访问权限，请检查密钥所属地域和模型授权")
+    }
+    if lower.contains("model") || lower.contains("parameter") || status == 400 {
+      return Issue("请检查模型 ID 是否存在并兼容 Message 语音识别")
+    }
+    return Issue("阿里云百炼拒绝请求，请检查密钥、模型 ID 和额度")
   }
   private(set) var termCount = 0
   private(set) var inputTokens: Int?
@@ -222,10 +252,12 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
       "function": "recognition", "parameters": params, "input": [String: String](),
     ]
   }
-  func run(words: HintSnapshot, polish: Bool) async throws -> String {
+  func run(words: HintSnapshot, polish: Bool, probeOnly: Bool) async throws -> String {
     termCount = words.terms.count
     try await send("run-task", runPayload(words: words, polish: polish))
     guard try await read().0 == "task-started" else { throw Issue("阿里云百炼未启动") }
+    // Stop before starting the PCM sender. complete() closes the test socket.
+    if probeOnly { return "" }
     let sender = Task {
       do {
         for await chunk in chunks {
@@ -268,20 +300,30 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   private var ended = false
   var inputFinished: Bool { lock.withLock { ended } }
   func push(_ d: Data) { input.yield(d) }
+  func testConnection(polish: Bool, completion: @escaping (Result<String, Error>) -> Void) {
+    start(HintSnapshot(), polish, probeOnly: true, completion: completion)
+  }
   func start(
-    _ words: HintSnapshot, _ polish: Bool, completion: @escaping (Result<String, Error>) -> Void
+    _ words: HintSnapshot, _ polish: Bool, probeOnly: Bool = false, completion: @escaping (Result<String, Error>) -> Void
   ) {
     callback = completion
     work = Task {
       do {
         socket.resume()
-        let r = try await run(words: words, polish: polish)
+        let r = try await run(words: words, polish: polish, probeOnly: probeOnly)
         DispatchQueue.main.async { self.complete(.success(r)) }
       } catch {
-        DispatchQueue.main.async { self.complete(.failure(error)) }
+        let status = (socket.response as? HTTPURLResponse)?.statusCode
+        let reason: Error
+        if let status, status >= 400 {
+          reason = Self.rejection("", status: status)
+        } else if probeOnly && !(error is Issue) {
+          reason = Issue("无法连接阿里云百炼，请检查网络后重试")
+        } else { reason = error }
+        DispatchQueue.main.async { self.complete(.failure(reason)) }
       }
     }
-    limit(recordingLimit.watchdogSeconds)
+    limit(probeOnly ? 8 : recordingLimit.watchdogSeconds)
   }
   func limit(_ seconds: UInt64) {
     watchdog?.cancel()

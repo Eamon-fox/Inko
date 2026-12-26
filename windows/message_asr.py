@@ -9,6 +9,26 @@ MODEL = "qwen-audio-3.1-asr-flash-message"
 ENDPOINT = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
 
 
+def valid_key(value):
+    return bool(re.fullmatch(r"sk-[A-Za-z0-9_.-]{10,300}", value))
+
+
+def rejection(code="", status=None):
+    # Do not expose raw service responses or headers in the UI or logs.
+    code = str(code).lower()
+    if status == 429 or "throttl" in code or "ratelimit" in code:
+        return "请求过于频繁，请稍后重试"
+    if status == 402 or any(s in code for s in ("quota", "arrear", "balance")):
+        return "请检查阿里云百炼账户余额和模型额度"
+    if status == 401 or "apikey" in code or "authentication" in code:
+        return "密钥验证失败，请确认使用北京地域的完整 API Key"
+    if status == 403 or any(s in code for s in ("auth", "access", "denied", "permission")):
+        return "没有访问权限，请检查密钥所属地域和模型授权"
+    if "model" in code or "parameter" in code or status == 400:
+        return "请检查模型 ID 是否存在并兼容 Message 语音识别"
+    return "阿里云百炼拒绝请求，请检查密钥、模型 ID 和额度"
+
+
 def normalized_model(value):
     model = value.strip()
     if model.lower().startswith("sk-") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", model):
@@ -29,7 +49,7 @@ def suspicious(text, seconds):
 
 
 class CloudStream:
-    def __init__(self, key, words=(), polish=True, *, model=MODEL, connector=None):
+    def __init__(self, key, words=(), polish=True, *, model=MODEL, connector=None, probe_only=False):
         self.key = key
         self.model = model
         self.audio = queue.Queue()
@@ -38,14 +58,15 @@ class CloudStream:
         self.parts = {}
         self.ok = False
         self.usage = {}
-        self.error = "连接失败"
+        self.error = "无法连接阿里云百炼，请检查网络后重试"
         self.params = dict(
             format="pcm",
             sample_rate=16000,
             disfluency_removal_enabled=polish,
             intermediate_result_enabled=False,
         )
-        self.words = words
+        self.probe_only = probe_only
+        self.words = () if probe_only else words
         self.ws = None
         self.connector = connector or websocket.create_connection
         threading.Thread(target=self._stream, daemon=True).start()
@@ -67,12 +88,7 @@ class CloudStream:
         def accept():
             data = json.loads(ws.recv())
             if data["header"]["event"] == "task-failed":
-                code = str(data["header"].get("error_code", "")).lower()
-                self.error = (
-                    "检查阿里云百炼密钥或模型权限"
-                    if any(s in code for s in ["auth", "access", "denied", "invalidapi"])
-                    else "阿里云百炼服务拒绝请求，请检查模型 ID 和额度"
-                )
+                self.error = rejection(data["header"].get("error_code", ""))
                 raise RuntimeError()
             return data["header"]["event"], data.get("payload", {})
 
@@ -88,7 +104,10 @@ class CloudStream:
                 redirect_limit=0,
             )
             self.ws = ws
-            if self.abort.is_set() or ws.getstatus() != 101:
+            if self.abort.is_set():
+                return
+            if ws.getstatus() != 101:
+                self.error = rejection(status=ws.getstatus())
                 return
             # Freeze the best local result available when the socket is ready.
             # Never wait for an accessibility provider on this thread.
@@ -108,6 +127,9 @@ class CloudStream:
                 ),
             )
             if accept()[0] != "task-started" or self.abort.is_set():
+                return
+            if self.probe_only:
+                self.ok = True
                 return
             # Keep TLS reads and writes on one thread, including audio queued
             # during the handshake. A quiet server must not stall the mic.
@@ -145,7 +167,9 @@ class CloudStream:
                         self.error = "音频上传不完整"
                     return
         except websocket.WebSocketBadStatusException as exc:
-            self.error = "检查阿里云百炼密钥或模型权限" if exc.status_code in (401, 403) else "阿里云百炼连接未成功"
+            self.error = rejection(status=exc.status_code)
+        except (websocket.WebSocketTimeoutException, TimeoutError):
+            self.error = "连接超时，请检查网络后重试"
         except Exception:
             pass
         finally:
