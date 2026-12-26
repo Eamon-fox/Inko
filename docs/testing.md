@@ -10,9 +10,11 @@
 
 | 平台 | 命令 | 验证范围 |
 | --- | --- | --- |
-| macOS | `bash macOS/build.sh --stage` | 编译、签名校验、热词与纠正、独立剪贴板 |
+| macOS | `bash macOS/build.sh --stage` | 编译、签名校验、口述时长与网络超时、热词与纠正、独立剪贴板 |
 | Windows | `.\windows\verify.ps1 -Package` | 离屏运行 test_core、test_message、test_hotwords、test_edit_tracking、test_delivery，生成并核对安装器版本 |
 | iPhone | `.venv-mobile/bin/python tools/test_iphone.py` | 快捷指令动作结构、模拟中继与临时词表 |
+
+口述时长回归使用临时设置，检查默认 600 秒、四个档位及无效值回退。Windows 的 `test_delivery` 还用模拟时钟检查到时自动停止和输入目标捕获。
 
 ## 需要前台操作的验收
 

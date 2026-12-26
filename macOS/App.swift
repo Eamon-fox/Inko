@@ -21,6 +21,9 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   let prompt = WordPrompt()
   var recent: [(Date, [String])] = []
   @Published var keyName = UserDefaults.standard.bool(forKey: "rightOption") ? "右 Option" : "Fn"
+  @Published var recordingLimit = RecordingLimit.saved() {
+    didSet { UserDefaults.standard.set(recordingLimit.rawValue, forKey: RecordingLimit.key) }
+  }
   @Published var login = SMAppService.mainApp.status == .enabled
   var overlay = Overlay()
   var keys = Keys()
@@ -273,7 +276,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     target = nil
     changed = false
     do {
-      let net = Stream(key: try Vault.key())
+      let net = Stream(key: try Vault.key(), recordingLimit: recordingLimit)
       let device = Mic()
       stream = net
       mic = device
@@ -297,7 +300,8 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
           self.overlay.show(.listening, level: level)
         }
       }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self, weak net] in
+      let deadline = DispatchTime.now() + .seconds(net.recordingLimit.rawValue)
+      DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self, weak net] in
         if let self, let net, self.stream === net, self.phase == .listening { self.stop() }
       }
     } catch { fail(error) }
@@ -570,6 +574,15 @@ struct Home: View {
             Text("Fn").tag("Fn")
             Text("右 Option").tag("右 Option")
           }.labelsHidden().pickerStyle(.segmented).frame(width: 164)
+        }
+        HStack {
+          Text("单次口述时长上限").font(.headline)
+          Spacer()
+          Picker("单次口述时长上限", selection: $d.recordingLimit) {
+            ForEach(RecordingLimit.allCases, id: \.self) { limit in
+              Text("\(limit.rawValue / 60) 分钟").tag(limit)
+            }
+          }.labelsHidden().frame(width: 164).disabled(d.active)
         }
         HStack {
           Text("麦克风")

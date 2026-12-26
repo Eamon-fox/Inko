@@ -91,7 +91,22 @@ enum Local {
   }
 }
 
+enum RecordingLimit: Int, CaseIterable {
+  case fiveMinutes = 300, tenMinutes = 600, fifteenMinutes = 900, thirtyMinutes = 1800
+
+  static let key = "recordingLimitSeconds"
+  static func saved(in defaults: UserDefaults = .standard) -> RecordingLimit {
+    RecordingLimit(rawValue: defaults.integer(forKey: key)) ?? .tenMinutes
+  }
+
+  // Leave time for the final result and let our watchdog report a timeout first.
+  var watchdogSeconds: UInt64 { UInt64(rawValue + 20) }
+  var requestTimeout: TimeInterval { TimeInterval(rawValue + 30) }
+  var resourceTimeout: TimeInterval { TimeInterval(rawValue + 40) }
+}
+
 final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  let recordingLimit: RecordingLimit
   private let socket: URLSessionWebSocketTask
   private let session: URLSession
   private let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -100,12 +115,13 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   private var work: Task<Void, Never>?
   private var watchdog: Task<Void, Never>?
   private var callback: ((Result<String, Error>) -> Void)?
-  init(key: String) {
+  init(key: String, recordingLimit: RecordingLimit = .tenMinutes) {
+    self.recordingLimit = recordingLimit
     var req = URLRequest(url: URL(string: "wss://dashscope.aliyuncs.com/api-ws/v1/inference")!)
     req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
     let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForRequest = 330
-    config.timeoutIntervalForResource = 340
+    config.timeoutIntervalForRequest = recordingLimit.requestTimeout
+    config.timeoutIntervalForResource = recordingLimit.resourceTimeout
     config.httpShouldSetCookies = false
     session = URLSession(configuration: config)
     socket = session.webSocketTask(with: req)
@@ -211,7 +227,7 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         DispatchQueue.main.async { self.complete(.failure(error)) }
       }
     }
-    limit(320)
+    limit(recordingLimit.watchdogSeconds)
   }
   func limit(_ seconds: UInt64) {
     watchdog?.cancel()

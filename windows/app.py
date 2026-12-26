@@ -15,6 +15,12 @@ import sounddevice as sd
 HOME = Path(os.environ["LOCALAPPDATA"]) / "VoiceInkLab"
 SHOW_MAIN = win32con.WM_APP + 114
 MODES = ["本机识别 + Qwen 润色", "本机识别 + 基础整理", "千问 3.1 Message · 推荐"]
+RECORDING_LIMITS = (300, 600, 900, 1800)
+
+
+def recording_limit(store):
+    saved = store.get("recording_limit_seconds")
+    return next((seconds for seconds in RECORDING_LIMITS if str(seconds) == saved), 600)
 
 
 def spawn(fn, *args):
@@ -134,6 +140,7 @@ class Session:
         self.changed = False
         self.delivering = False
         self.mode = window.mode
+        self.limit_seconds = recording_limit(window.store)
         self.words = []
         self.key = window.store.get("key") if self.mode == 2 else ""
         self.polish = window.store.get("polish", "1") == "1"
@@ -402,6 +409,12 @@ class Main(QWidget):
                 True,
             )
         )
+        self.limit_combo = QComboBox()
+        self.limit_combo.setMinimumWidth(170)
+        for seconds in RECORDING_LIMITS:
+            self.limit_combo.addItem(f"{seconds // 60} 分钟", seconds)
+        self.limit_combo.setCurrentIndex(self.limit_combo.findData(recording_limit(self.store)))
+        cfg.addLayout(row(label("单次口述时长上限", 15, INK, 600), None, self.limit_combo))
         self.models = QComboBox()
         self.models.addItems(MODES)
         self.models.setCurrentIndex(self.mode)
@@ -548,6 +561,7 @@ class Main(QWidget):
         self.mode = mode
         self.store.set("device", self.device.currentText())
         self.store.set("hot", self.hot)
+        self.store.set("recording_limit_seconds", str(self.limit_combo.currentData()))
         self.store.set("mode", str(mode))
         if mode != 0 and not self.loading:
             self.writer.close()
@@ -1057,7 +1071,7 @@ class Main(QWidget):
         if s.stream is not None and not s.stream.active:
             self.fail(s, "麦克风已断开，请重新选择设备")
             return
-        if elapsed > 300:
+        if elapsed >= s.limit_seconds:
             self.finish(s, now)
             return
         if now - getattr(s, "lasttick", 0) > 0.075:

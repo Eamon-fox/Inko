@@ -15,6 +15,7 @@ fi
 swiftc -swift-version 5 -target arm64-apple-macos14.0 -O Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift -o "$app/Contents/MacOS/VoiceInk"
 codesign --force --sign - --identifier local.voiceink.mac "$app"
 codesign --verify --strict "$app"
+"$app/Contents/MacOS/VoiceInk" --test-recording-limit
 "$app/Contents/MacOS/VoiceInk" --test-hints
 "$app/Contents/MacOS/VoiceInk" --test-clipboard
 if [ "${1:-}" = "--stage" ]; then exit 0; fi

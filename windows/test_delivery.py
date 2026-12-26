@@ -54,6 +54,39 @@ class Delivery(unittest.TestCase):
         s.raw = self.text
         return s
 
+    def test_recording_limit_settings(self):
+        combo = self.win.limit_combo
+        self.assertEqual(combo.currentData(), 600)
+        self.assertEqual([combo.itemData(i) for i in range(combo.count())], [300, 600, 900, 1800])
+        combo.setCurrentIndex(combo.findData(1800))
+        self.assertEqual(app.recording_limit(self.win.store), 600)
+        self.win.save()
+        self.assertEqual(app.recording_limit(self.win.store), 1800)
+        for invalid in ("invalid", "0", "99999"):
+            self.win.store.set("recording_limit_seconds", invalid)
+            self.assertEqual(app.recording_limit(self.win.store), 600)
+
+    def test_auto_stop_uses_limit_at_start(self):
+        for seconds in (600, 300, 900, 1800):
+            with self.subTest(seconds=seconds):
+                if seconds != 600:
+                    self.win.store.set("recording_limit_seconds", str(seconds))
+                self.win.begin("external")
+                s = self.win.session
+                s.started = 100
+                self.win.store.set("recording_limit_seconds", "300")
+                with patch.object(app.time, "perf_counter", return_value=100 + seconds - 0.1):
+                    self.win.tick()
+                self.assertFalse(s.stop)
+                self.focus.assert_not_called()
+                with patch.object(app.time, "perf_counter", return_value=100 + seconds):
+                    self.win.tick()
+                self.assertEqual(s.stop, 100 + seconds)
+                self.focus.assert_called_once()
+                self.assertEqual(s.target, self.target)
+                self.win.cancel()
+                self.focus.reset_mock()
+
     def test_target_at_stop(self):
         s = self.stop()
         self.assertEqual(s.target, self.target)

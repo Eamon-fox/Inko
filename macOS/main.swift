@@ -7,6 +7,23 @@ func finish(_ s: String, _ c: Int32 = 0) -> Never {
   print(s)
   exit(c)
 }
+if args.contains("--test-recording-limit") {
+  let suite = "VoiceInk.tests.\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: suite)!
+  precondition(RecordingLimit.saved(in: defaults).rawValue == 600)
+  precondition(RecordingLimit.allCases.map(\.rawValue) == [300, 600, 900, 1800])
+  for limit in RecordingLimit.allCases {
+    defaults.set(limit.rawValue, forKey: RecordingLimit.key)
+    precondition(RecordingLimit.saved(in: defaults) == limit)
+    precondition(limit.watchdogSeconds > UInt64(limit.rawValue + 8))
+    precondition(limit.requestTimeout > TimeInterval(limit.watchdogSeconds))
+    precondition(limit.resourceTimeout > limit.requestTimeout)
+  }
+  defaults.set(99999, forKey: RecordingLimit.key)
+  precondition(RecordingLimit.saved(in: defaults) == .tenMinutes)
+  defaults.removePersistentDomain(forName: suite)
+  finish("OK recording limits and stream timeouts")
+}
 if args.contains("--test-clipboard") {
 func checkBoard() {
   let p = NSPasteboard.withUniqueName()
