@@ -1,8 +1,8 @@
 ﻿[Setup]
 AppId=VoiceInk.Desktop
 AppName=Inko
-AppVersion=0.6.1
-AppVerName=Inko 0.6.1
+AppVersion=0.6.2
+AppVerName=Inko 0.6.2
 AppPublisher=Inko
 DefaultDirName={localappdata}\Programs\Inko
 DisableProgramGroupPage=yes
@@ -16,14 +16,14 @@ UninstallDisplayName=Inko
 UninstallDisplayIcon={app}\Inko.exe
 OutputDir=release
 #ifdef Standalone
-OutputBaseFilename=Inko-Windows-x64-0.6.1
+OutputBaseFilename=Inko-Windows-x64-0.6.2
 #else
-OutputBaseFilename=Inko-Setup-0.6.1
+OutputBaseFilename=Inko-Setup-0.6.2
 #endif
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
-VersionInfoVersion=0.6.1.0
+VersionInfoVersion=0.6.2.0
 VersionInfoProductName=Inko
 VersionInfoDescription=Inko · Windows 语音输入
 ChangesAssociations=yes
