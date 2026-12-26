@@ -165,12 +165,47 @@ class Delivery(unittest.TestCase):
         self.paste.assert_not_called()
         self.copy.assert_called_once_with(self.text)
 
+    def test_half_second_paste_is_confirmed_once(self):
+        s = self.stop()
+        original = self.text + "原文"
+        self.field.return_value = original
+        with patch.object(app, "restore_clipboard") as restore, patch.object(self.win, "notice") as notice:
+            self.win.complete(s, self.text, "")
+            self.field.return_value = original + "?"
+            QTest.qWait(500)
+            self.assertIs(self.win.session, s)
+            notice.assert_not_called()
+            self.field.return_value = original + self.text
+            QTest.qWait(500)
+            restore.assert_called_once()
+            notice.assert_not_called()
+        self.assertIsNone(self.win.session)
+        self.paste.assert_called_once()
+
+    def test_no_readback_waits_and_respects_newer_copy(self):
+        s = self.stop()
+        self.field.return_value = None
+        with patch.object(app, "restore_clipboard") as restore, patch.object(self.win, "notice") as notice:
+            self.win.complete(s, self.text, "")
+            self.revision.return_value = 24
+            QTest.qWait(500)
+            notice.assert_not_called()
+            QTest.qWait(900)
+            restore.assert_not_called()
+            notice.assert_called_once()
+            self.assertIn("历史", notice.call_args.args[0])
+            self.assertNotIn("已复制", notice.call_args.args[0])
+        self.paste.assert_called_once()
+        self.field.assert_called_once()
+
     def test_unverified_paste_is_never_repeated(self):
         s = self.stop()
         with patch.object(app, "restore_clipboard") as restore:
             self.win.complete(s, self.text, "")
-            QTest.qWait(300)
+            QTest.qWait(1400)
             restore.assert_not_called()
+        self.assertIn("先检查输入框", self.win.store.history()[0][-1])
+        self.assertNotIn("Ctrl+V", self.win.store.history()[0][-1])
         self.paste.assert_called_once()
         self.copy.assert_called_once()
         self.assertIn("已复制", self.win.store.history()[0][-1])

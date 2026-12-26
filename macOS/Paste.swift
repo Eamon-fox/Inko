@@ -41,13 +41,21 @@ struct Clipboard {
   }
 }
 
+protocol PasteTarget {
+  var value: String? { get }
+  func matches() -> Bool
+  func paste(ifCurrent: () -> Bool) -> Bool
+}
+extension Focus: PasteTarget {}
+
 enum Delivery {
-  case written, copied, unverified, failed, blocked, trial
+  case written, copied, unverified, clipboardChanged, failed, blocked, trial
   var note: String {
     switch self {
     case .written: return "已输入"
     case .copied: return "已复制，按 ⌘V 粘贴"
-    case .unverified: return "已复制，若未输入请按 ⌘V"
+    case .unverified: return "已尝试粘贴，请先检查输入框（已复制）"
+    case .clipboardChanged: return "请先检查输入框，成稿可从历史复制"
     case .failed: return "复制失败，请从历史复制"
     case .blocked: return "异常，请核对历史"
     case .trial: return "试写完成"
@@ -82,28 +90,46 @@ enum Delivery {
 
   // A single paste avoids duplicating text when an editor accepts input but cannot
   // report its new value. Unverified results stay available for a manual paste.
-  static func deliver(_ text: String, to target: Focus?, completion: @escaping (Delivery) -> Void) {
+  static func deliver(_ text: String, to target: PasteTarget?, board: NSPasteboard = .general,
+                      completion: @escaping (Delivery) -> Void) {
     let focus = target.flatMap { $0.matches() ? $0 : nil }
     let before = focus?.value
-    guard let clip = Clipboard(text, preserving: before != nil) else { completion(.failed); return }
+    guard let clip = Clipboard(text, preserving: before != nil, board: board) else {
+      completion(.failed)
+      return
+    }
     guard let focus, focus.paste(ifCurrent: { clip.current }) else {
       completion(clip.current ? .copied : .failed)
       return
     }
-    guard let before else { completion(.unverified); return }
-    DispatchQueue.global(qos: .userInitiated).async {
-      for _ in 0..<8 {
-        Thread.sleep(forTimeInterval: 0.08)
-        guard focus.matches() else { break }
-        if let value = focus.value, confirmed(before, value, text) {
-          DispatchQueue.main.async {
-            clip.restore()
-            completion(.written)
-          }
-          return
-        }
+
+    // The key event is asynchronous. Even when readback is unavailable or focus
+    // disappears, let the editor finish before showing an inconclusive result.
+    Task { @MainActor in
+      if await verify(focus, before: before, text: text) {
+        clip.restore()
+        completion(.written)
+      } else {
+        completion(clip.current ? .unverified : .clipboardChanged)
       }
-      DispatchQueue.main.async { completion(.unverified) }
     }
+  }
+
+  private static func verify(_ focus: PasteTarget, before: String?, text: String) async -> Bool {
+    let start = ContinuousClock.now
+    let checks = [80, 180, 320, 520, 800, 1200]
+    let deadline = start + .milliseconds(checks.last!)
+    if let before {
+      for ms in checks {
+        try? await Task.sleep(until: start + .milliseconds(ms), clock: .continuous)
+        guard focus.matches() else { break }
+        if let value = focus.value, confirmed(before, value, text), focus.matches() {
+          return true
+        }
+        if ContinuousClock.now >= deadline { break }
+      }
+    }
+    try? await Task.sleep(until: deadline, clock: .continuous)
+    return false
   }
 }

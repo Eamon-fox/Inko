@@ -1207,7 +1207,8 @@ class Main(QWidget):
             return
         s.aborted.set()
         before = time.perf_counter()
-        ok = copied = False
+        ok = copied = attempted = False
+        revision = None
         blocked = suspicious(text, s.size) or suspicious(s.raw, s.size)
         if blocked:
             note = "异常重复或长度，请核对"
@@ -1219,45 +1220,66 @@ class Main(QWidget):
                     if native.ready(target):
                         prior = field_text(target)
                         if native.classic(target):
+                            attempted = True  # Even a timeout can mean the edit was accepted.
                             ok = native.insert(text, target) and confirmed(target, prior, text)
                         else:
                             original = snapshot_clipboard() if prior is not None else None
                             revision = copy_result(text)
-                            if revision is not None:
-                                copied = True
-                                if native.paste(target, revision) and prior is not None:
-                                    def verify(retry=True):
-                                        if self.session is not s:
-                                            return
-                                        recipient = verified_paste(target, prior, text)
-                                        if recipient is None and retry:
-                                            # Never repeat the paste, only the read.
-                                            QTimer.singleShot(125, lambda: verify(False))
-                                            return
-                                        verified = recipient is not None
-                                        if verified:
-                                            s.target = recipient
-                                        if verified and original is not None:
-                                            restore_clipboard(original, revision)
-                                        self.record_result(s, text, note, before, verified,
-                                                           revision == clipboard_revision(), False)
-                                    QTimer.singleShot(75, verify)
-                                    return
+                            if revision is not None and native.paste(target, revision):
+                                self.check_paste(s, text, note, before, prior, original, revision)
+                                return
                 except Exception:
                     # A timeout may mean the editor already accepted the paste.
                     # Keep a manual copy, never issue a second paste.
                     pass
-            if not ok and not copied:
-                copied = copy_result(text) is not None
+            if not ok:
+                if revision is None:
+                    revision = copy_result(text)
+                copied = revision is not None and revision == clipboard_revision()
         elif s.kind == "sample" or (self.isActiveWindow() and self.stack.currentIndex() == 0):
             if s.kind == "sample" and self.pad.toPlainText().strip():
                 self.pad.appendPlainText(text)
             else:
                 self.pad.insertPlainText(text)
             ok = True
-        self.record_result(s, text, note, before, ok, copied, blocked)
+        self.record_result(s, text, note, before, ok, copied, blocked, attempted)
 
-    def record_result(self, s, text, note, before, ok, copied, blocked):
+    def check_paste(self, s, text, note, before, prior, original, revision):
+        # Only retry reading. An editor can process Ctrl+V long after SendInput returns.
+        target = s.target
+        started = time.monotonic()
+        checks = (80, 180, 320, 520, 800, 1200)
+
+        def finish(recipient=None):
+            if self.session is not s:
+                return
+            if recipient is not None:
+                s.target = recipient
+                if original is not None:
+                    restore_clipboard(original, revision)
+            self.record_result(s, text, note, before, recipient is not None,
+                               revision == clipboard_revision(), False, attempted=True)
+
+        def verify(index):
+            if self.session is not s:
+                return
+            recipient = verified_paste(target, prior, text)
+            elapsed = (time.monotonic() - started) * 1000
+            if recipient is not None or index + 1 == len(checks) or elapsed >= checks[-1]:
+                finish(recipient)
+            elif native.focus() != target:
+                # Stop reading on focus loss, but allow the pending paste to finish.
+                QTimer.singleShot(math.ceil(checks[-1] - elapsed), finish)
+            else:
+                delay = max(0, math.ceil(checks[index + 1] - elapsed))
+                QTimer.singleShot(delay, lambda: verify(index + 1))
+
+        if prior is None:
+            QTimer.singleShot(checks[-1], finish)
+        else:
+            QTimer.singleShot(checks[0], lambda: verify(0))
+
+    def record_result(self, s, text, note, before, ok, copied, blocked, attempted=False):
         total = time.perf_counter() - s.stop
         if ok and s.kind != "sample":
             self.hints.remember(text, s.target)
@@ -1270,6 +1292,10 @@ class Main(QWidget):
             count = len(s.cloud.params.get("vocabulary", {}))
             tokens = s.cloud.usage.get("input_tokens")
             hint_detail = f"热词 {count} 条" + (f" · 输入 {tokens} token" if tokens is not None else "")
+        if attempted:
+            delivery = "已尝试输入，请先检查输入框（已复制）" if copied else "请先检查输入框，成稿可从历史复制"
+        else:
+            delivery = "已复制，按 Ctrl+V 粘贴" if copied else "仅保存，未写入"
         details = " · ".join(
             filter(
                 None,
@@ -1277,7 +1303,7 @@ class Main(QWidget):
                     s.note,
                     note,
                     "音频有丢帧" if s.overflow else "",
-                    ("未写入或未核实，已复制" if copied else "仅保存，未写入") if not ok else "",
+                    delivery if not ok else "",
                     hint_detail,
                 ],
             )
@@ -1306,7 +1332,7 @@ class Main(QWidget):
         else:
             self.notice(
                 "异常，请核对历史" if blocked else (
-                    "已复制，若未输入请按 Ctrl+V" if copied else "请从历史复制"
+                    delivery if attempted or copied else "请从历史复制"
                 ),
                 2300,
             )

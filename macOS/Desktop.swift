@@ -96,6 +96,21 @@ struct Focus {
     guard let v = element(parent, key), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
     return (v as! AXUIElement)
   }
+  // Some desktop web editors expose a group with a writable text selection.
+  // A selectable range alone also occurs in read-only documents.
+  static func isEditor(role: String, editable: Bool?, writableSelection: @autoclosure () -> Bool) -> Bool {
+    if let editable { return editable }
+    if ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role) { return true }
+    return role == "AXGroup" && writableSelection()
+  }
+  static func hasWritableSelection(_ item: AXUIElement) -> Bool {
+    var writable: DarwinBoolean = false
+    guard AXUIElementIsAttributeSettable(item, kAXSelectedTextAttribute as CFString, &writable) == .success,
+      writable.boolValue, let raw = element(item, kAXSelectedTextRangeAttribute),
+      CFGetTypeID(raw) == AXValueGetTypeID() else { return false }
+    var range = CFRange()
+    return AXValueGetValue(raw as! AXValue, .cfRange, &range) && range.location >= 0 && range.length >= 0
+  }
   static func capture() -> Focus? {
     guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
       let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid()
@@ -103,17 +118,26 @@ struct Focus {
     let pid = front.processIdentifier
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.15)
-    let item = object(app, kAXFocusedUIElementAttribute)
+    var item = object(app, kAXFocusedUIElementAttribute)
+    if item == nil {
+      let system = AXUIElementCreateSystemWide()
+      AXUIElementSetMessagingTimeout(system, 0.15)
+      var owner: pid_t = 0
+      if let current = object(system, kAXFocusedUIElementAttribute),
+        AXUIElementGetPid(current, &owner) == .success, owner == pid {
+        item = current
+      }
+    }
     if let item {
       AXUIElementSetMessagingTimeout(item, 0.15)
       let role = element(item, kAXRoleAttribute) as? String ?? ""
+      let editable = element(item, "AXEditable") as? Bool
       guard element(item, kAXSubroleAttribute) as? String != "AXSecureTextField",
         element(item, "AXProtectedContent") as? Bool != true,
         element(item, kAXEnabledAttribute) as? Bool != false,
-        element(item, "AXEditable") as? Bool != false
+        editable != false
       else { return nil }
-      if ["AXTextArea","AXTextField","AXComboBox","AXSearchField"].contains(role)
-        || element(item, "AXEditable") as? Bool == true {
+      if isEditor(role: role, editable: editable, writableSelection: hasWritableSelection(item)) {
         return Focus(pid: pid, element: item)
       }
       guard role == "AXWindow" || role == "AXApplication" else { return nil }
@@ -149,7 +173,12 @@ struct Focus {
     return false
   }
   var value: String? {
-    windowOnly ? nil : Self.element(element, kAXValueAttribute) as? String
+    guard !windowOnly else { return nil }
+    if let value = Self.element(element, kAXValueAttribute) as? String { return value }
+    // A missing AXValue alone does not mean the field was empty.
+    guard let count = Self.element(element, kAXNumberOfCharactersAttribute) as? Int,
+      (0...4096).contains(count) else { return nil }
+    return count == 0 ? "" : rangeText(CFRange(location: 0, length: count))
   }
   func paste(ifCurrent: () -> Bool) -> Bool {
     guard !windowOnly || canPasteInWeChat(),

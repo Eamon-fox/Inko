@@ -85,7 +85,70 @@ func checkBoard() {
   print("clipboard tests passed")
 }
 checkBoard()
-  finish("OK clipboard")
+
+  final class TestEditor: PasteTarget {
+    var readable = true
+    var focused = true
+    var losesFocus = false
+    var pastes = 0
+    var visibleAt = DispatchTime.distantFuture
+    var value: String? {
+      guard readable else { return nil }
+      // Existing text alone must not confirm a paste during an unrelated edit.
+      if pastes == 0 { return "draft here" }
+      return DispatchTime.now() >= visibleAt ? "draft heredraft" : "draft here?"
+    }
+    func matches() -> Bool { focused }
+    func paste(ifCurrent: () -> Bool) -> Bool {
+      guard focused, ifCurrent() else { return false }
+      pastes += 1
+      visibleAt = .now() + .milliseconds(720)
+      if losesFocus { focused = false }
+      return true
+    }
+  }
+  func checkDelivery() {
+    precondition(Focus.isEditor(role: "AXGroup", editable: nil, writableSelection: true))
+    precondition(!Focus.isEditor(role: "AXGroup", editable: nil, writableSelection: false))
+    precondition(!Focus.isEditor(role: "AXTextArea", editable: false, writableSelection: true))
+    precondition(!Focus.isEditor(role: "AXButton", editable: nil, writableSelection: true))
+
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    func attempt(_ editor: TestEditor, expected: Delivery, afterSend: () -> Void = {}) {
+      board.clearContents()
+      board.setString("original", forType: .string)
+      var results: [Delivery] = []
+      Delivery.deliver("draft", to: editor, board: board) { results.append($0) }
+      if expected == .copied {
+        precondition(results == [.copied] && editor.pastes == 0)
+        return
+      }
+      precondition(editor.pastes == 1 && results.isEmpty)
+      afterSend()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.55))
+      precondition(results.isEmpty)
+      RunLoop.main.run(until: Date().addingTimeInterval(0.95))
+      precondition(results == [expected] && editor.pastes == 1)
+      let saved = expected == .written ? "original" : (expected == .clipboardChanged ? "new" : "draft")
+      precondition(board.string(forType: .string) == saved)
+    }
+    let missing = TestEditor()
+    missing.focused = false
+    attempt(missing, expected: .copied)
+    attempt(TestEditor(), expected: .written)
+    let unreadable = TestEditor()
+    unreadable.readable = false
+    attempt(unreadable, expected: .unverified)
+    let lost = TestEditor()
+    lost.losesFocus = true
+    attempt(lost, expected: .clipboardChanged) {
+      board.clearContents()
+      board.setString("new", forType: .string)
+    }
+  }
+  checkDelivery()
+  finish("OK clipboard and paste confirmation")
 }
 if args.contains("--test-hints") {
   let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
