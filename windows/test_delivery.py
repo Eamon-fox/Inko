@@ -89,6 +89,7 @@ class Delivery(unittest.TestCase):
         self.assertTrue(win.key_link.isHidden())
         win.to_cloud()
         self.assertFalse(win.key_link.isHidden())
+        self.assertIn("去阿里云获取 API Key", win.key_link.text())
         with patch.object(app.QDesktopServices, "openUrl") as launch:
             win.key_link.click()
             launch.assert_called_once_with(app.QUrl("https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"))

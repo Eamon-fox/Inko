@@ -72,7 +72,7 @@ extension Desk {
   }
   var readinessMessage: String {
     if !micOK { return microphoneHint }
-    if !hasKey { return keyIssue ?? "请填写百炼北京地域的 API Key" }
+    if !hasKey { return keyIssue ?? "请填写阿里云百炼北京地域的 API Key" }
     if hotkeyPaused { return "正式版正在运行，开发版可在应用内试写" }
     if !access { return accessHint }
     if shortcut.state == .conflict || shortcut.state == .missed { return shortcutHint }
@@ -89,7 +89,7 @@ extension Desk {
       return key
     } catch {
       hasKey = false
-      keyIssue = (error as? Issue)?.reason == "请先设置百炼密钥" ? nil : "钥匙串未能读取，请解锁或允许访问后重新检查"
+      keyIssue = (error as? Issue)?.reason == Vault.missingKey ? nil : "钥匙串未能读取，请解锁或允许访问后重新检查"
       throw error
     }
   }
@@ -180,8 +180,8 @@ extension Home {
           }
         }
         Divider()
-        step("百炼密钥", d.hasKey ? "已读取，试写可验证模型和额度" :
-               d.keyIssue ?? "填写北京地域密钥，用于云端语音识别", done: d.hasKey) {
+        step("阿里云百炼 · 北京地域", d.hasKey ? "已读取，试写可验证模型和额度" :
+               d.keyIssue ?? "填写 API Key，用于云端语音识别", done: d.hasKey) {
           Button("模型设置") { d.page = 3 }
         }
         if !d.hasKey && !d.useInstalledKey { keyEditor }
@@ -233,7 +233,7 @@ extension Home {
         }
         Divider()
         step("试说一句", d.lastFailure ?? (d.trialSucceeded ? "已成功识别" :
-               "在口述页点「在这里试写」。语音会发送至百炼并按量计费。"),
+               "在口述页点「在这里试写」。语音会发送至阿里云百炼并按量计费。"),
              done: d.trialSucceeded && d.lastFailure == nil) {
           Button("去试写") { d.page = 0 }.disabled(!d.trialReady)
         }

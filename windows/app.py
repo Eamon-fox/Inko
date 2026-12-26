@@ -461,7 +461,7 @@ class Main(QWidget):
             mic = "上次未能录音。检查麦克风权限，在设置中更换输入设备后再试。"
         self.check_labels["麦克风"].setText(mic)
         if self.mode == 2:
-            engine = "已配置百炼密钥，试写可验证模型和额度。" if self.store.get("key") else "缺少百炼密钥，请打开识别设置。"
+            engine = "已配置阿里云百炼密钥，试写可验证模型和额度。" if self.store.get("key") else "缺少阿里云百炼密钥，请打开识别设置。"
         else:
             engine = self.backend_msg + "。本机识别需要 Whisper small，也可在设置中选择千问 Message。"
         self.check_labels["识别方式"].setText(engine)
@@ -541,10 +541,10 @@ class Main(QWidget):
         cfg.addLayout(row(label("识别与润色", 15, INK, 600), None, self.models))
         self.modelinfo = label("", 13, GRAY, 400, True)
         cfg.addWidget(self.modelinfo)
-        self.secret = line("填写北京地域 DashScope API Key，留空沿用已保存的密钥")
+        self.secret = line("填写阿里云百炼 API Key，留空沿用已保存的密钥")
         self.secret.setEchoMode(QLineEdit.Password)
         self.secret.setClearButtonEnabled(False)
-        self.key_link = btn("获取 API Key ↗", lambda: QDesktopServices.openUrl(QUrl(KEY_URL)), "link")
+        self.key_link = btn("去阿里云获取 API Key ↗", lambda: QDesktopServices.openUrl(QUrl(KEY_URL)), "link")
         self.key_link.setToolTip("打开阿里云百炼北京地域的 API Key 管理页")
         cfg.addLayout(row(self.secret, self.key_link))
         self.model_row = QWidget()
@@ -644,7 +644,7 @@ class Main(QWidget):
             [
                 "Whisper small + 本机 Qwen3 8B。首次加载较慢，预热后更快，空闲 20 分钟释放润色模型。仅使用本机回环地址。",
                 "Whisper small + 词典与标点规则。适合需要节省显存时使用，不做语义改写。",
-                "百炼北京地域 · 按量计费。录音时实时发送语音，失败回退本机 CPU。原生润色与识别同时完成，等待时再按口述键会切至本机取原文。可直接输入兼容 Message 语音识别接口的模型 ID。",
+                "阿里云百炼 · 北京地域 · 按量计费。录音时实时发送语音，失败回退本机 CPU。原生润色与识别同时完成，等待时再按口述键会切至本机取原文。可直接输入兼容 Message 语音识别接口的模型 ID。",
             ][idx]
         )
         self.secret.setVisible(idx == 2)
@@ -657,7 +657,7 @@ class Main(QWidget):
         self.secret.setPlaceholderText(
             "已保存密钥，留空沿用。输入新密钥可替换。"
             if self.store.get("key")
-            else "填入北京地域百炼 API Key（sk-…）"
+            else "填写阿里云百炼 API Key（sk-…）"
         )
 
     def save(self):
@@ -674,7 +674,7 @@ class Main(QWidget):
         key = self.secret.text().strip()
         hot = self.combo.currentText()
         if mode == 2 and not (key or self.store.get("key")):
-            self.statuscfg.setText("请先填写百炼密钥。")
+            self.statuscfg.setText("请先填写阿里云百炼密钥。")
             self.secret.setFocus()
             self.notice(self.statuscfg.text())
             return

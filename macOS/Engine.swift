@@ -30,6 +30,7 @@ enum AppProfile: String {
 }
 
 enum Vault {
+  static let missingKey = "请先设置阿里云百炼 API Key"
   static func query(_ name: String, profile: AppProfile = .current) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
@@ -59,7 +60,7 @@ enum Vault {
     let source = AppProfile.current.keySource(useInstalled: useInstalled)
     guard let data = try read("dashscope", profile: source), let key = String(data: data, encoding: .utf8),
       key.hasPrefix("sk-")
-    else { throw Issue("请先设置百炼密钥") }
+    else { throw Issue(missingKey) }
     return key
   }
   static func save(_ key: String) throws {
@@ -204,7 +205,7 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
       let h = json["header"] as? [String: Any], let event = h["event"] as? String
     else { throw Issue("返回格式错误") }
-    if event == "task-failed" { throw Issue("百炼请求失败，请检查模型 ID、密钥和额度") }
+    if event == "task-failed" { throw Issue("阿里云百炼请求失败，请检查模型 ID、密钥和额度") }
     return (event, json["payload"] as? [String: Any] ?? [:])
   }
   private(set) var termCount = 0
@@ -224,7 +225,7 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   func run(words: HintSnapshot, polish: Bool) async throws -> String {
     termCount = words.terms.count
     try await send("run-task", runPayload(words: words, polish: polish))
-    guard try await read().0 == "task-started" else { throw Issue("百炼未启动") }
+    guard try await read().0 == "task-started" else { throw Issue("阿里云百炼未启动") }
     let sender = Task {
       do {
         for await chunk in chunks {
@@ -286,7 +287,7 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     watchdog?.cancel()
     watchdog = Task { [weak self] in
       do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
-      DispatchQueue.main.async { self?.complete(.failure(Issue("百炼请求超时"))) }
+      DispatchQueue.main.async { self?.complete(.failure(Issue("阿里云百炼请求超时"))) }
     }
   }
   func finish() {

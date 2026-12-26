@@ -69,9 +69,9 @@ class CloudStream:
             if data["header"]["event"] == "task-failed":
                 code = str(data["header"].get("error_code", "")).lower()
                 self.error = (
-                    "检查百炼密钥或模型权限"
+                    "检查阿里云百炼密钥或模型权限"
                     if any(s in code for s in ["auth", "access", "denied", "invalidapi"])
-                    else "百炼服务拒绝请求，请检查模型 ID 和额度"
+                    else "阿里云百炼服务拒绝请求，请检查模型 ID 和额度"
                 )
                 raise RuntimeError()
             return data["header"]["event"], data.get("payload", {})
@@ -145,7 +145,7 @@ class CloudStream:
                         self.error = "音频上传不完整"
                     return
         except websocket.WebSocketBadStatusException as exc:
-            self.error = "检查百炼密钥或模型权限" if exc.status_code in (401, 403) else "百炼连接未成功"
+            self.error = "检查阿里云百炼密钥或模型权限" if exc.status_code in (401, 403) else "阿里云百炼连接未成功"
         except Exception:
             pass
         finally:
@@ -162,13 +162,13 @@ class CloudStream:
     def finish(self, timeout=8):
         self.audio.put(None)
         if not self.done.wait(timeout):
-            self.error = "百炼请求超时"
+            self.error = "阿里云百炼请求超时"
             self.cancel()
         if self.ok:
             text = "".join(self.parts[k] for k in sorted(self.parts))
             if text.strip():
                 return text
-            self.error = "百炼没有返回文字"
+            self.error = "阿里云百炼没有返回文字"
         raise RuntimeError(self.error)
 
     def cancel(self):

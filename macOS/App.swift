@@ -441,7 +441,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   }
   func fail(_ e: Error) {
     reset()
-    message = (e as? Issue)?.reason ?? (e is URLError ? "无法连接百炼，请检查网络后重试" : "识别未完成，请检查网络或麦克风")
+    message = (e as? Issue)?.reason ?? (e is URLError ? "无法连接阿里云百炼，请检查网络后重试" : "识别未完成，请检查网络或麦克风")
     lastFailure = message
     overlay.show(.notice, message)
   }
@@ -594,7 +594,7 @@ struct Home: View {
           d.phase == .listening ? "正在听…" : d.phase == .busy ? "识别中…" :
             !d.trialReady ? "先完成口述设置" : d.trialOnly ? "在 Inko 里试写" : "按一下 " + d.keyName + "，开始口述"
         ).font(.title2.bold())
-        Text(!d.trialReady ? d.readinessMessage : d.trialOnly ? "可先用按钮试写。语音发送至百炼，结果保留在 Inko。" :
+        Text(!d.trialReady ? d.readinessMessage : d.trialOnly ? "可先用按钮试写。语音发送至阿里云百炼，结果保留在 Inko。" :
           "说完后点好输入框，再按一次粘贴。没有光标时自动复制。Esc 取消。").foregroundStyle(.secondary)
         HStack {
           Button(d.phase == .listening ? "结束口述" : !d.trialReady ? "开始设置" : "在这里试写") { d.toggle(true) }.buttonStyle(
@@ -699,7 +699,7 @@ struct Home: View {
 
   var keyEditor: some View {
     HStack {
-      SecureField(d.hasKey ? "密钥已存入钥匙串，留空沿用" : "填写百炼 API Key", text: $secret).textFieldStyle(
+      SecureField(d.hasKey ? "密钥已存入钥匙串，留空沿用" : "填写阿里云百炼 API Key", text: $secret).textFieldStyle(
         .roundedBorder)
       Button("保存密钥") {
         do {
@@ -712,7 +712,7 @@ struct Home: View {
           d.message = d.hasKey ? "密钥已保存" : d.readinessMessage
         } catch { d.message = error.localizedDescription }
       }.disabled(secret.isEmpty)
-      Link("获取 API Key ↗", destination: Self.keyURL)
+      Link("去阿里云获取 API Key ↗", destination: Self.keyURL)
         .help("打开阿里云百炼北京地域的 API Key 管理页")
         .fixedSize()
     }
@@ -754,9 +754,9 @@ struct Home: View {
           Button(d.trusted ? "已允许" : "打开辅助功能") { d.allowAccess() }.disabled(d.trusted)
         }
         Divider()
-        Text("百炼北京地域").font(.headline)
+        Text("阿里云百炼 · 北京地域").font(.headline)
         if d.development {
-          Toggle("使用正式版的百炼密钥（只读）", isOn: Binding(
+          Toggle("使用正式版的阿里云百炼密钥（只读）", isOn: Binding(
             get: { d.useInstalledKey }, set: { secret = ""; d.selectInstalledKey($0) }
           )).disabled(d.active)
         }
@@ -782,7 +782,7 @@ struct Home: View {
               .accessibilityLabel("选择模型 ID").help("选择默认或当前模型")
             Button("保存模型", action: saveModel).disabled(modelDraft == d.modelID)
           }
-          Text("可直接输入兼容百炼 Message 语音识别接口的模型 ID。")
+          Text("可直接输入兼容阿里云百炼 Message 语音识别接口的模型 ID。")
             .font(.caption).foregroundStyle(.secondary)
         }.disabled(d.active)
         Toggle("千问原生润色", isOn: Binding(get: { !noPolish }, set: { noPolish = !$0 }))
@@ -796,7 +796,7 @@ struct Home: View {
         if !d.development {
           Toggle("登录 Mac 时启动 Inko", isOn: Binding(get: { d.login }, set: d.setLogin))
         }
-        Text("语音实时发送至百炼，历史仅在此 Mac 加密保存。不会自动发送消息。").font(.caption).foregroundStyle(.secondary)
+        Text("语音实时发送至阿里云百炼，历史仅在此 Mac 加密保存。不会自动发送消息。").font(.caption).foregroundStyle(.secondary)
       }.padding(3)
     }
   }
