@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-app="build/声笺开发预览.app"
-binary="$app/Contents/MacOS/VoiceInkPreview"
+app="build/Inko Dev.app"
+binary="$app/Contents/MacOS/InkoPreview"
 plist="$app/Contents/Info.plist"
 sources=(Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift)
 for source in "${sources[@]}" dev.sh Info.plist; do
@@ -10,9 +10,9 @@ for source in "${sources[@]}" dev.sh Info.plist; do
         mkdir -p "$app/Contents/MacOS"
         cp Info.plist "$plist"
         plutil -replace CFBundleIdentifier -string local.voiceink.preview "$plist"
-        plutil -replace CFBundleExecutable -string VoiceInkPreview "$plist"
-        plutil -replace CFBundleName -string 声笺开发版 "$plist"
-        plutil -replace CFBundleDisplayName -string 声笺开发版 "$plist"
+        plutil -replace CFBundleExecutable -string InkoPreview "$plist"
+        plutil -replace CFBundleName -string "Inko 开发版" "$plist"
+        plutil -replace CFBundleDisplayName -string "Inko 开发版" "$plist"
         plutil -remove CFBundleIconFile "$plist"
         swiftc -D VOICEINK_DEV -swift-version 5 -target arm64-apple-macos14.0 "${sources[@]}" -o "$binary"
         codesign --force --sign - --identifier local.voiceink.preview "$app"

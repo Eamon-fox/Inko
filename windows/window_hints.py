@@ -243,7 +243,7 @@ class WindowHints:
             finally:
                 self.gate.release()
 
-        threading.Thread(target=read, daemon=True, name="VoiceInk window hints").start()
+        threading.Thread(target=read, daemon=True, name="Inko window hints").start()
         return result
 
     def remember(self, text, target):

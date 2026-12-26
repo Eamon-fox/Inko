@@ -212,8 +212,8 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     if NSApp.currentEvent?.type == .rightMouseUp {
       let m = NSMenu()
       for (s, a) in [
-        ("打开" + AppProfile.current.title, #selector(openWindow)), ("设置", #selector(settings)),
-        ("退出" + AppProfile.current.title, #selector(quit)),
+        ("打开 " + AppProfile.current.title, #selector(openWindow)), ("设置", #selector(settings)),
+        ("退出 " + AppProfile.current.title, #selector(quit)),
       ] {
         let i = m.addItem(withTitle: s, action: a, keyEquivalent: "")
         i.target = self
@@ -267,7 +267,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
         try SMAppService.mainApp.unregister()
       }
       login = SMAppService.mainApp.status == .enabled
-      message = SMAppService.mainApp.status == .requiresApproval ? "请在系统登录项中允许声笺" : "设置已保存"
+      message = SMAppService.mainApp.status == .requiresApproval ? "请在系统登录项中允许 Inko" : "设置已保存"
     } catch { message = "请检查系统登录项" }
   }
   func saveWords(_ list: [String]) {
@@ -474,7 +474,7 @@ struct Home: View {
         Label(d.ready ? "千问 3.1 已就绪" : d.trialReady ? "可在应用内试写" : "等待配置",
               systemImage: "circle.fill").font(.caption)
           .foregroundStyle(d.ready ? Color.green : accent)
-        Button("退出" + AppProfile.current.title, action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
+        Button("退出 " + AppProfile.current.title, action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
           .top, 8)
       }.padding(18).padding(.top, 25).frame(width: 168).background(.thinMaterial)
       Divider()
@@ -505,7 +505,7 @@ struct Home: View {
       VStack(alignment: .leading, spacing: 12) {
         Text(
           d.phase == .listening ? "正在听…" : d.phase == .busy ? "识别中…" :
-            d.trialOnly ? "在声笺里试写" : "按一下 " + d.keyName + "，开始口述"
+            d.trialOnly ? "在 Inko 里试写" : "按一下 " + d.keyName + "，开始口述"
         ).font(.title2.bold())
         Text(d.trialOnly ? "点击下方按钮开始和结束录音。语音发送至百炼，结果保留在开发版。" :
           "说完后点好输入框，再按一次粘贴。没有光标时自动复制。Esc 取消。").foregroundStyle(.secondary)
@@ -671,7 +671,7 @@ struct Home: View {
         }))
         Text("成功写入后在本机匹配词典，供后续口述参考。新词经你确认才加入。").font(.caption).foregroundStyle(.secondary)
         if !d.development {
-          Toggle("登录 Mac 时启动声笺", isOn: Binding(get: { d.login }, set: d.setLogin))
+          Toggle("登录 Mac 时启动 Inko", isOn: Binding(get: { d.login }, set: d.setLogin))
         }
         Text("语音实时发送至百炼，历史仅在此 Mac 加密保存。不会自动发送消息。").font(.caption).foregroundStyle(.secondary)
       }.padding(3)

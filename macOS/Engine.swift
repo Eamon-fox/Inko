@@ -20,7 +20,7 @@ enum AppProfile: String {
   #endif
 
   var dataFolder: String { self == .development ? "VoiceInkDev" : "VoiceInkLab" }
-  var title: String { self == .development ? "声笺开发版" : "声笺" }
+  var title: String { self == .development ? "Inko 开发版" : "Inko" }
   func pausesHotkey(installedRunning: Bool) -> Bool {
     self == .development && installedRunning
   }

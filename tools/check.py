@@ -39,10 +39,16 @@ def check(condition, message):
 version = text("VERSION").strip()
 check(re.fullmatch(r"\d+\.\d+\.\d+", version), "Invalid VERSION")
 check(plistlib.loads(read("macOS/Info.plist"))["CFBundleShortVersionString"] == version, "macOS version")
+info = plistlib.loads(read("macOS/Info.plist"))
+for field in ("CFBundleName", "CFBundleDisplayName", "CFBundleExecutable"):
+    check(info[field] == "Inko", "macOS name: " + field)
+check(info["CFBundleIdentifier"] == "local.voiceink.mac", "macOS compatibility ID")
+check('app.setApplicationName("Inko")' in text("windows/app.py"), "Windows name")
+check('AssemblyProduct("Inko")' in text("windows/Launcher.cs"), "Windows launcher")
 check(f'app.setApplicationVersion("{version}")' in text("windows/app.py"), "Windows client version")
-for line in [f"AppVersion={version}", f"VersionInfoVersion={version}.0",
-             f"OutputBaseFilename=VoiceInk-Setup-{version}"]:
-    check(line in text("windows/VoiceInk-local.iss").splitlines(), "Installer: " + line)
+for line in ["AppName=Inko", "AppId=VoiceInk.Desktop", "UninstallDisplayName=Inko", f"AppVersion={version}", f"VersionInfoVersion={version}.0",
+             f"OutputBaseFilename=Inko-Setup-{version}"]:
+    check(line in text("windows/Inko-local.iss").splitlines(), "Installer: " + line)
 for key in ("AssemblyVersion", "AssemblyFileVersion"):
     check(f'{key}("{version}.0")' in text("windows/Launcher.cs"), key)
 for platform in ("macOS", "windows"):
@@ -71,4 +77,4 @@ for path in paths:
         compile(data, path, "exec")
 if errors:
     sys.exit("\n".join(errors))
-print(f"VoiceInk {version}: {len(paths)} tracked paths checked")
+print(f"Inko {version}: {len(paths)} tracked paths checked")

@@ -23,13 +23,13 @@ class MobileTests(unittest.IsolatedAsyncioTestCase):
             model = MobileHints(root)
             text = "  Word888\n\nWord831  "
             async def mock_asr(client, data, terms):
-                self.assertEqual(terms.get("VoiceInkTest"), 4)
+                self.assertEqual(terms.get("InkoTest"), 4)
                 self.assertLessEqual(len(terms), 30)
                 self.assertLessEqual(sum(map(units, terms)), 200)
                 return text, 321
 
             async def chunks():
-                yield b"VoiceInk"
+                yield b"Inko"
                 yield b"Test"
 
             with (patch.object(server, "PRIVATE", root), patch.object(server, "TOKEN", "audio-example"),
@@ -45,7 +45,7 @@ class MobileTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(model.file.exists())
                     result = await c.post("/word", data=chunks(), headers=headers)
                     self.assertEqual(result.status, 200)
-                    self.assertEqual(MobileHints(root).select().get("VoiceInkTest"), 4)
+                    self.assertEqual(MobileHints(root).select().get("InkoTest"), 4)
                     response = await c.post("/transcribe", data=b"mock", headers=audio)
                     obj = await response.json()
                     self.assertEqual(obj["text"], text)

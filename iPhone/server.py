@@ -267,7 +267,7 @@ async def download(req):
         content_type="application/octet-stream",
         headers={
             **HEAD,
-            "Content-Disposition": ("attachment; filename=\"VoiceInk-Word.shortcut\"; filename*=UTF-8''%E5%A3%B0%E7%AC%BA%E5%8A%A0%E8%AF%8D.shortcut" if extra else "attachment; filename=\"VoiceInk.shortcut\"; filename*=UTF-8''%E5%A3%B0%E7%AC%BA.shortcut"),
+            "Content-Disposition": ("attachment; filename=\"Inko-Word.shortcut\"; filename*=UTF-8''Inko%20%E5%8A%A0%E8%AF%8D.shortcut" if extra else "attachment; filename=\"Inko.shortcut\"; filename*=UTF-8''Inko.shortcut"),
         },
     )
 

@@ -2,7 +2,7 @@
 import os, pathlib, subprocess, sys, tempfile, threading
 flag=sys.argv[1]
 assert flag in ('--check','--import-key','--test-cloud','--preview')
-app=pathlib.Path.home()/'Applications/声笺.app'
+app=pathlib.Path.home()/'Applications/Inko.app'
 assert subprocess.run(['codesign','--verify','--strict',str(app)]).returncode==0
 with tempfile.TemporaryDirectory() as tmp:
     fifo=tmp+'/pipe'

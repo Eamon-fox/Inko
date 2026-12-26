@@ -32,7 +32,7 @@ try {
         & .\package-local.ps1
         if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
         $version = (Get-Content ..\VERSION -Raw).Trim()
-        $file = Get-Item "release\VoiceInk-Setup-$version.exe"
+        $file = Get-Item "release\Inko-Setup-$version.exe"
         if ($file.VersionInfo.ProductVersion.Trim() -ne $version) { throw 'Unexpected installer version.' }
         $file | Select-Object FullName, Length
     }

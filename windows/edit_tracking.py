@@ -300,4 +300,4 @@ class EditWatcher:
             finally:
                 self.gate.release()
 
-        threading.Thread(target=run, name="VoiceInk corrections", daemon=True).start()
+        threading.Thread(target=run, name="Inko corrections", daemon=True).start()

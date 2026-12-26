@@ -13,6 +13,7 @@ import win32api, win32event, win32con, win32gui
 import sounddevice as sd
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "VoiceInkLab"
+WINDOW_TITLE = "Inko · 语音输入"
 SHOW_MAIN = win32con.WM_APP + 114
 MODES = ["本机识别 + Qwen 润色", "本机识别 + 基础整理", "千问 3.1 Message · 推荐"]
 RECORDING_LIMITS = (300, 600, 900, 1800)
@@ -206,7 +207,7 @@ class Main(QWidget):
         super().__init__()
         self.test = test
         self.setObjectName("root")
-        self.setWindowTitle("声笺  ·  Voice Ink")
+        self.setWindowTitle(WINDOW_TITLE)
         self.setWindowIcon(QIcon(logo()))
         self.resize(980, 650)
         self.setMinimumSize(880, 595)
@@ -269,7 +270,7 @@ class Main(QWidget):
         pic = logo(108)
         pic.setDevicePixelRatio(3)
         mark.setPixmap(pic)
-        left.addLayout(row(7, mark, label("声笺", 21, INK, 700), None, gap=10))
+        left.addLayout(row(7, mark, label("Inko", 21, INK, 700), None, gap=10))
         left.addSpacing(31)
         self.nav = []
         self.stack = QStackedWidget()
@@ -292,7 +293,7 @@ class Main(QWidget):
         self.backend = label("", 12, GRAY, 500, True)
         left.addLayout(row(6, self.backend, None))
         left.addSpacing(3)
-        left.addWidget(btn(" 退出声笺", self.quit, "nav", "quit"))
+        left.addWidget(btn(" 退出 Inko", self.quit, "nav", "quit"))
         self.page_home()
         self.page_records()
         self.page_words()
@@ -341,7 +342,7 @@ class Main(QWidget):
         self.pad.setStyleSheet("QPlainTextEdit{font-size:16px;padding:12px 14px;border-radius:13px;}")
         lay.addWidget(self.pad, 1)
         self.feedback = label(
-            "在任意应用里按快捷键即可口述。关闭窗口后，声笺会留在托盘。",
+            "在任意应用里按快捷键即可口述。关闭窗口后，Inko 会留在托盘。",
             12,
             GRAY,
             400,
@@ -375,7 +376,7 @@ class Main(QWidget):
         head.addWidget(btn("添加词条", self.add_dialog, "primary", "add"))
         lay.addWidget(
             label(
-                "词条只用于提示识别模型。识别完成后，声笺不会按词典替换文字。",
+                "词条只用于提示识别模型。识别完成后，Inko 不会按词典替换文字。",
                 13,
                 GRAY,
                 400,
@@ -584,12 +585,12 @@ class Main(QWidget):
 
     def setup_tray(self):
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
-        self.tray.setToolTip("声笺 · 双击打开")
+        self.tray.setToolTip("Inko · 双击打开")
         self.menu = QMenu()
-        self.menu.addAction("打开声笺", self.reveal)
+        self.menu.addAction("打开 Inko", self.reveal)
         self.menu.addAction("历史记录", lambda: self.reveal(1))
         self.menu.addSeparator()
-        self.menu.addAction("退出声笺", self.quit)
+        self.menu.addAction("退出 Inko", self.quit)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(
             lambda why: self.reveal()
@@ -1345,7 +1346,7 @@ def main():
         import win32process
 
         for _ in range(50):
-            hwnd = win32gui.FindWindow(None, "声笺  ·  Voice Ink")
+            hwnd = win32gui.FindWindow(None, WINDOW_TITLE)
             if hwnd:
                 ctypes.windll.user32.AllowSetForegroundWindow(
                     win32process.GetWindowThreadProcessId(hwnd)[1]
@@ -1355,7 +1356,7 @@ def main():
             time.sleep(0.06)
         return
     app = QApplication(sys.argv)
-    app.setApplicationName("声笺")
+    app.setApplicationName("Inko")
     app.setApplicationVersion("0.5.2")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)

@@ -1,6 +1,6 @@
-# VoiceInk 协作约定
+# Inko 协作约定
 
-本仓库是声笺的开发主目录。开始前读 README.md、docs/behavior.md 和 docs/testing.md，并检查 git status、当前分支及远端。用户电脑上名为 VoiceInkLab 的旧开发目录仅供回溯。不要用旧目录内的跨平台副本覆盖本仓库。
+本仓库是 Inko 的开发主目录。开始前读 README.md、docs/behavior.md 和 docs/testing.md，并检查 git status、当前分支及远端。用户电脑上名为 VoiceInkLab 的旧开发目录仅供回溯。不要用旧目录内的跨平台副本覆盖本仓库。
 
 ## 日常开发与测试
 
@@ -17,7 +17,11 @@
 - Swift 入口为 macOS/App.swift、Desktop.swift 和 Paste.swift。Windows 入口为 windows/app.py、native.py 和 edit_tracking.py。iPhone 是独立实验，改动 windows/hotwords.py 时也要运行 iPhone 的离线测试。
 - 先在本地检查暂存区，再推送。两台电脑都应从同一个远端获取同一个提交，验证本地 HEAD、上游提交和工作区。任一端未同步或未验证时标记 sync_pending，说明缺少哪项验证。不强制覆盖他人的分支或未提交工作。
 - 正式更新时，macOS 先用 `bash macOS/build.sh --stage` 验证，Windows 用 `.\windows\verify.ps1 -Package` 验证并打包。仅在用户要求安装的平台上省略 `--stage` 或运行安装器。
-- 发布时同步更新 VERSION、macOS/Info.plist、windows/app.py、windows/Launcher.cs、windows/VoiceInk-local.iss 和 CHANGELOG.md。两端通过后标记 vX.Y.Z，不移动旧标签。
+- 发布时同步更新 VERSION、macOS/Info.plist、windows/app.py、windows/Launcher.cs、windows/Inko-local.iss 和 CHANGELOG.md。两端通过后标记 vX.Y.Z，不移动旧标签。
+
+## 更名兼容
+
+产品名统一为 Inko。保留 local.voiceink.mac、local.voiceink.preview、VoiceInkLab、VoiceInkDev、VoiceInk.Desktop 和现有互斥锁，避免影响钥匙串、用户设置、历史和升级。移动端服务路径、环境变量和请求头也保持兼容。
 
 ## 数据边界
 
