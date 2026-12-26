@@ -1570,7 +1570,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.6.0")
+    app.setApplicationVersion("0.6.1")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)

@@ -22,14 +22,14 @@ Apple 官方说明  https://support.apple.com/zh-cn/102445
 
 三、第一次口述
 
-没有 API Key？打开阿里云百炼北京地域的密钥管理页。
+没有 API Key？在首次引导或设置里点「去阿里云获取 API Key」，也可以直接打开北京地域的密钥管理页。
 https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key
 
 登录后点「创建 API Key」，创建成功时立即复制完整密钥，回到 Inko 粘贴并保存。
 请勿分享密钥或包含密钥的截图。详细步骤见 https://help.aliyun.com/zh/model-studio/get-api-key
 
 在「开始使用 Inko」里允许麦克风和辅助功能。
-语音会发送到百炼识别，按量计费。「测试按键」不会录音。
+语音会发送到阿里云百炼识别，按量计费。「测试按键」不会录音。
 
 按一下 Fn 开始说话，点好输入位置，再按一下 Fn 就能写入。
 如果 Fn 会切换输入法或弹出表情，打开「使用诊断」，点「改用右 Option」。
