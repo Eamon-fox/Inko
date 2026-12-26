@@ -7,6 +7,36 @@ func finish(_ s: String, _ c: Int32 = 0) -> Never {
   print(s)
   exit(c)
 }
+if args.contains("--test-development") {
+  let profile = AppProfile.current
+  precondition(profile == .development && Bundle.main.bundleIdentifier == profile.rawValue)
+  precondition(Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil)
+  precondition(Local.dir.lastPathComponent == "VoiceInkDev")
+  precondition(AppProfile.installed.dataFolder == "VoiceInkLab")
+  precondition(profile.pausesHotkey(installedRunning: true))
+  precondition(!profile.pausesHotkey(installedRunning: false))
+  precondition(!AppProfile.installed.pausesHotkey(installedRunning: true))
+  precondition(profile.keySource(useInstalled: false) == .development)
+  precondition(profile.keySource(useInstalled: true) == .installed)
+  for name in ["history", "dashscope"] {
+    precondition(Vault.query(name)[kSecAttrService as String] as? String == profile.rawValue)
+  }
+  // No app delegate, event tap, Keychain access or microphone during this check.
+  NSApplication.shared.setActivationPolicy(.prohibited)
+  let testDesk = Desk()
+  testDesk.hotkeyPaused = true
+  testDesk.micOK = true
+  precondition(!testDesk.trialReady)
+  testDesk.hasKey = true
+  precondition(testDesk.trialReady && !testDesk.ready)
+  testDesk.access = true
+  precondition(testDesk.trialReady && !testDesk.ready)
+  testDesk.hotkeyPaused = false
+  precondition(testDesk.ready)
+  testDesk.micOK = false
+  precondition(!testDesk.trialReady && !testDesk.ready)
+  finish("OK development profile, hotkey policy and keychain isolation")
+}
 if args.contains("--test-recording-limit") {
   let suite = "VoiceInk.tests.\(UUID().uuidString)"
   let defaults = UserDefaults(suiteName: suite)!
@@ -156,7 +186,7 @@ if args.contains("--check") {
   finish("checks: hotkey chord exclusion, history roundtrip OK")
 }
 let app = NSApplication.shared
-if NSRunningApplication.runningApplications(withBundleIdentifier: "local.voiceink.mac").contains(
+if NSRunningApplication.runningApplications(withBundleIdentifier: AppProfile.current.rawValue).contains(
   where: { $0.processIdentifier != getpid() })
 {
   exit(0)

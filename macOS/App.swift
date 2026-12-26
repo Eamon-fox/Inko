@@ -4,6 +4,10 @@ import ServiceManagement
 import SwiftUI
 
 final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDelegate {
+  let development = AppProfile.current == .development
+  @Published var hotkeyPaused = false
+  @Published var useInstalledKey = AppProfile.current == .development
+    && UserDefaults.standard.bool(forKey: "useInstalledKey")
   @Published var words = [String]()
   @Published var history = [Entry]()
   @Published var phase = Phase.idle
@@ -43,7 +47,9 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   var timer: Timer?
   var current: Double { ProcessInfo.processInfo.systemUptime }
   var active: Bool { phase == .listening || phase == .busy }
-  var ready: Bool { micOK && access && hasKey }
+  var trialReady: Bool { micOK && hasKey }
+  var ready: Bool { trialReady && access && !hotkeyPaused }
+  var trialOnly: Bool { development && (hotkeyPaused || !access) }
   func applicationDidFinishLaunching(_ notification: Notification) {
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.target = self
@@ -56,14 +62,17 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
       contentRect: NSRect(x: 0, y: 0, width: 784, height: 522),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
-    window.title = "声笺"
+    window.title = AppProfile.current.title
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: Home(d: self))
     window.minSize = NSSize(width: 730, height: 490)
     window.center()
-    keys.onToggle = { [weak self] in self?.toggle(false) }
+    keys.onToggle = { [weak self] in
+      guard let self, !self.shouldPauseHotkey else { return }
+      self.toggle(false)
+    }
     keys.cancel = { [weak self] in self?.cancel() }
     keys.onInput = { [weak self] in
       if self?.phase == .busy { self?.changed = true }
@@ -77,17 +86,29 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
       if app.processIdentifier != d.target?.pid { d.changed = true }
     }
     check()
-    message = ready ? "已就绪" : "请在设置中完成授权"
+    message = readinessMessage
     if !dictOK { message = "无法读取词典，原文件已保护" }
     if !historyOK { message = "历史记录暂时无法解密" }
     if !ready { page = 3 }
     timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
       self?.check()
     }
-    if !ready || CommandLine.arguments.contains("--show") { openWindow() }
+    if development || !ready || CommandLine.arguments.contains("--show") { openWindow() }
+  }
+  var readinessMessage: String {
+    if ready { return "已就绪" }
+    if development && trialReady { return "可在「口述」页试写" }
+    return "请在设置中完成授权和密钥配置"
+  }
+  func selectInstalledKey(_ enabled: Bool) {
+    guard development, !active else { return }
+    useInstalledKey = enabled
+    UserDefaults.standard.set(enabled, forKey: "useInstalledKey")
+    hasKey = (try? Vault.key(useInstalled: enabled)) != nil
+    message = enabled && !hasKey ? "无法读取正式版密钥，请检查钥匙串授权或单独填写" : readinessMessage
   }
   func refreshData() {
-    hasKey = (try? Vault.key()) != nil
+    hasKey = (try? Vault.key(useInstalled: useInstalledKey)) != nil
     do {
       history = try Local.entries()
       historyOK = true
@@ -152,31 +173,47 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     }
     pending.removeAll { $0 == word }
   }
+  var shouldPauseHotkey: Bool {
+    guard development else { return false }
+    let installed = NSRunningApplication.runningApplications(withBundleIdentifier: AppProfile.installed.rawValue)
+    return AppProfile.current.pausesHotkey(installedRunning: !installed.isEmpty)
+  }
   func check() {
+    let paused = shouldPauseHotkey
     let authorized = AXIsProcessTrusted()
-    if authorized && keys.tap == nil { keys.install() }
-    let a = authorized && keys.tap != nil
+    if (paused || !authorized) && keys.tap != nil { keys.uninstall() }
+    if !paused && authorized && keys.tap == nil { keys.install() }
+    let a = authorized && (paused || keys.tap != nil)
     let m = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-    if access != a || micOK != m {
+    if access != a || micOK != m || hotkeyPaused != paused {
+      hotkeyPaused = paused
       access = a
       micOK = m
-      if ready && !active { message = "已就绪" }
+      if !active { message = readinessMessage }
+      if paused && phase == .listening && !trial {
+        trial = true
+        page = 0
+        message = "正式版已启动，本次仅试写。请点击「结束口述」。"
+        openWindow()
+      }
+      updateIcon()
     }
   }
   func updateIcon() {
     let icon = NSImage(
       systemSymbolName: phase == .listening
-        ? "record.circle.fill" : phase == .busy ? "ellipsis.circle" : "waveform.circle",
-      accessibilityDescription: "声笺")
+        ? "record.circle.fill" : phase == .busy ? "ellipsis.circle" : development ? "hammer.circle" : "waveform.circle",
+      accessibilityDescription: AppProfile.current.title)
     icon?.isTemplate = true
     item.button?.image = icon
-    item.button?.toolTip = "声笺 · " + keyName + " 口述"
+    item.button?.toolTip = AppProfile.current.title + (hotkeyPaused ? " · 全局键已暂停" : " · " + keyName + " 口述")
   }
   @objc func clicked() {
     if NSApp.currentEvent?.type == .rightMouseUp {
       let m = NSMenu()
       for (s, a) in [
-        ("打开声笺", #selector(openWindow)), ("设置", #selector(settings)), ("退出声笺", #selector(quit)),
+        ("打开" + AppProfile.current.title, #selector(openWindow)), ("设置", #selector(settings)),
+        ("退出" + AppProfile.current.title, #selector(quit)),
       ] {
         let i = m.addItem(withTitle: s, action: a, keyEquivalent: "")
         i.target = self
@@ -268,7 +305,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     prompt.hide()
     if let term = watcher.finish() { consider(term) }
     check()
-    guard hasKey && micOK && (local || access) else {
+    guard local ? trialReady : ready else {
       settings()
       return
     }
@@ -276,7 +313,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     target = nil
     changed = false
     do {
-      let net = Stream(key: try Vault.key(), recordingLimit: recordingLimit)
+      let net = Stream(key: try Vault.key(useInstalled: useInstalledKey), recordingLimit: recordingLimit)
       let device = Mic()
       stream = net
       mic = device
@@ -284,7 +321,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
       phase = .listening
       keys.active = true
       updateIcon()
-      message = "正在听，再按一次 " + keyName + " 结束"
+      message = trialOnly ? "正在听，点击「结束口述」停止录音" : "正在听，再按一次 " + keyName + " 结束"
       overlay.show(.listening)
       net.start(
         prepareHints(),
@@ -390,7 +427,6 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
 
 struct Home: View {
   @ObservedObject var d: Desk
-  var isPreview = false
   @State var secret = ""
   @State var word = ""
   @State var search = ""
@@ -415,7 +451,7 @@ struct Home: View {
           Image(systemName: "waveform").font(.system(size: 18, weight: .bold)).foregroundStyle(
             .white
           ).frame(width: 34, height: 34).background(accent, in: RoundedRectangle(cornerRadius: 11))
-          Text("声笺").font(.system(size: 20, weight: .semibold))
+          Text(AppProfile.current.title).font(.system(size: d.development ? 16 : 20, weight: .semibold))
         }.padding(.bottom, 22)
         ForEach(0..<4, id: \.self) { i in
           Button {
@@ -435,9 +471,10 @@ struct Home: View {
           }.buttonStyle(.plain)
         }
         Spacer()
-        Label(d.ready ? "千问 3.1 已就绪" : "等待配置", systemImage: "circle.fill").font(.caption)
+        Label(d.ready ? "千问 3.1 已就绪" : d.trialReady ? "可在应用内试写" : "等待配置",
+              systemImage: "circle.fill").font(.caption)
           .foregroundStyle(d.ready ? Color.green : accent)
-        Button(isPreview ? "退出预览" : "退出声笺", action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
+        Button("退出" + AppProfile.current.title, action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
           .top, 8)
       }.padding(18).padding(.top, 25).frame(width: 168).background(.thinMaterial)
       Divider()
@@ -447,10 +484,14 @@ struct Home: View {
           Spacer()
           Text("千问 3.1 Message").font(.caption).foregroundStyle(.secondary)
         }
+        if d.hotkeyPaused {
+          Text("正式版正在运行。开发版可在「口述」页试写，退出正式版后可用全局口述键。")
+            .font(.callout).foregroundStyle(accent).fixedSize(horizontal: false, vertical: true)
+        }
         switch d.page {
-        case 0: dictation.disabled(isPreview)
-        case 1: records.disabled(isPreview)
-        case 2: dictionary.disabled(isPreview)
+        case 0: dictation
+        case 1: records
+        case 2: dictionary
         default: config
         }
         Spacer(minLength: 0)
@@ -463,9 +504,11 @@ struct Home: View {
     VStack(alignment: .leading, spacing: 16) {
       VStack(alignment: .leading, spacing: 12) {
         Text(
-          d.phase == .listening ? "正在听…" : d.phase == .busy ? "识别中…" : "按一下 " + d.keyName + "，开始口述"
+          d.phase == .listening ? "正在听…" : d.phase == .busy ? "识别中…" :
+            d.trialOnly ? "在声笺里试写" : "按一下 " + d.keyName + "，开始口述"
         ).font(.title2.bold())
-        Text("说完后点好输入框，再按一次粘贴。没有光标时自动复制。Esc 取消。").foregroundStyle(.secondary)
+        Text(d.trialOnly ? "点击下方按钮开始和结束录音。语音发送至百炼，结果保留在开发版。" :
+          "说完后点好输入框，再按一次粘贴。没有光标时自动复制。Esc 取消。").foregroundStyle(.secondary)
         HStack {
           Button(d.phase == .listening ? "结束口述" : "在这里试写") { d.toggle(true) }.buttonStyle(
             .borderedProminent
@@ -569,12 +612,12 @@ struct Home: View {
               set: { name in
                 UserDefaults.standard.set(name != "Fn", forKey: "rightOption")
                 d.keyName = name
-                if !isPreview { d.updateIcon() }
+                d.updateIcon()
               })
           ) {
             Text("Fn").tag("Fn")
             Text("右 Option").tag("右 Option")
-          }.labelsHidden().pickerStyle(.segmented).frame(width: 164)
+          }.labelsHidden().pickerStyle(.segmented).frame(width: 164).disabled(d.hotkeyPaused)
         }
         HStack {
           Text("单次口述时长上限").font(.headline)
@@ -588,27 +631,37 @@ struct Home: View {
         HStack {
           Text("麦克风")
           Spacer()
-          Button(d.micOK ? "已允许" : "允许麦克风") { d.allowMic() }.disabled(isPreview || d.micOK)
+          Button(d.micOK ? "已允许" : "允许麦克风") { d.allowMic() }.disabled(d.micOK)
         }
         HStack {
           Text("辅助功能 · 全局按键和光标输入")
           Spacer()
-          Button(d.access ? "已允许" : "打开辅助功能") { d.allowAccess() }.disabled(isPreview || d.access)
+          Button(d.access ? "已允许" : "打开辅助功能") { d.allowAccess() }.disabled(d.access)
         }
         Divider()
         Text("百炼北京地域").font(.headline)
-        HStack {
-          SecureField(d.hasKey ? "密钥已存入钥匙串，留空沿用" : "填写百炼 API Key", text: $secret).textFieldStyle(
-            .roundedBorder)
-          Button("保存密钥") {
-            do {
-              try Vault.save(secret.trimmingCharacters(in: .whitespacesAndNewlines))
-              secret = ""
-              d.refreshData()
-              d.message = "密钥已保存"
-            } catch { d.message = error.localizedDescription }
-          }.disabled(secret.isEmpty)
-        }.disabled(isPreview)
+        if d.development {
+          Toggle("使用正式版的百炼密钥（只读）", isOn: Binding(
+            get: { d.useInstalledKey }, set: { secret = ""; d.selectInstalledKey($0) }
+          )).disabled(d.active)
+        }
+        if d.useInstalledKey {
+          Text(d.hasKey ? "已连接正式版钥匙串，听写按实际用量计费。" : "未读取到密钥。可关闭上方选项，单独填写开发版密钥。")
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          HStack {
+            SecureField(d.hasKey ? "密钥已存入钥匙串，留空沿用" : "填写百炼 API Key", text: $secret).textFieldStyle(
+              .roundedBorder)
+            Button("保存密钥") {
+              do {
+                try Vault.save(secret.trimmingCharacters(in: .whitespacesAndNewlines))
+                secret = ""
+                d.refreshData()
+                d.message = "密钥已保存"
+              } catch { d.message = error.localizedDescription }
+            }.disabled(secret.isEmpty)
+          }
+        }
         Toggle("千问原生润色", isOn: Binding(get: { !noPolish }, set: { noPolish = !$0 }))
         Toggle("使用动态热词", isOn: Binding(get: { !noWords }, set: { noWords = !$0 }))
         Toggle("参考最近写入的窗口", isOn: Binding(get: { !noContext }, set: { noContext = !$0; d.recent.removeAll() })).disabled(noWords)
@@ -617,8 +670,9 @@ struct Home: View {
           if !enabled { d.watcher.cancel(); d.prompt.hide(); d.pending.removeAll() }
         }))
         Text("成功写入后在本机匹配词典，供后续口述参考。新词经你确认才加入。").font(.caption).foregroundStyle(.secondary)
-        Toggle("登录 Mac 时启动声笺", isOn: Binding(get: { d.login }, set: d.setLogin))
-          .disabled(isPreview)
+        if !d.development {
+          Toggle("登录 Mac 时启动声笺", isOn: Binding(get: { d.login }, set: d.setLogin))
+        }
         Text("语音实时发送至百炼，历史仅在此 Mac 加密保存。不会自动发送消息。").font(.caption).foregroundStyle(.secondary)
       }.padding(3)
     }

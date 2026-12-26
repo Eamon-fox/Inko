@@ -2,19 +2,29 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 app="build/声笺开发预览.app"
-preview="$app/Contents/MacOS/VoiceInkPreview"
+binary="$app/Contents/MacOS/VoiceInkPreview"
 plist="$app/Contents/Info.plist"
-sources=(Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift Dev.swift)
-for source in "${sources[@]}" dev.sh; do
-    if [[ ! -x "$preview" || ! -f "$plist" || "$source" -nt "$preview" ]]; then
+sources=(Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift)
+for source in "${sources[@]}" dev.sh Info.plist; do
+    if [[ ! -x "$binary" || ! -f "$plist" || "$source" -nt "$binary" ]]; then
         mkdir -p "$app/Contents/MacOS"
-        plutil -create xml1 "$plist"
-        plutil -insert CFBundleIdentifier -string local.voiceink.preview "$plist"
-        plutil -insert CFBundleExecutable -string VoiceInkPreview "$plist"
-        plutil -insert CFBundleName -string 声笺开发预览 "$plist"
-        plutil -insert CFBundlePackageType -string APPL "$plist"
-        swiftc -swift-version 5 -target arm64-apple-macos14.0 "${sources[@]}" -o "$preview"
+        cp Info.plist "$plist"
+        plutil -replace CFBundleIdentifier -string local.voiceink.preview "$plist"
+        plutil -replace CFBundleExecutable -string VoiceInkPreview "$plist"
+        plutil -replace CFBundleName -string 声笺开发版 "$plist"
+        plutil -replace CFBundleDisplayName -string 声笺开发版 "$plist"
+        plutil -remove CFBundleIconFile "$plist"
+        swiftc -D VOICEINK_DEV -swift-version 5 -target arm64-apple-macos14.0 "${sources[@]}" -o "$binary"
+        codesign --force --sign - --identifier local.voiceink.preview "$app"
         break
     fi
 done
-open "$app"
+codesign --verify --strict "$app"
+if [[ "${1:-}" == "--check" ]]; then
+    "$binary" --test-development
+    "$binary" --test-recording-limit
+    "$binary" --test-hints
+    "$binary" --test-clipboard
+else
+    open "$app"
+fi

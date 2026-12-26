@@ -11,6 +11,7 @@
 | 平台 | 命令 | 验证范围 |
 | --- | --- | --- |
 | macOS | `bash macOS/build.sh --stage` | 编译、签名校验、口述时长与网络超时、热词与纠正、独立剪贴板 |
+| macOS 开发版 | `bash macOS/dev.sh --check` | 开发版签名、数据与钥匙串隔离、试写条件、全局键冲突策略和常规离线回归 |
 | Windows | `.\windows\verify.ps1 -Package` | 离屏运行 test_core、test_message、test_hotwords、test_edit_tracking、test_delivery，生成并核对安装器版本 |
 | iPhone | `.venv-mobile/bin/python tools/test_iphone.py` | 快捷指令动作结构、模拟中继与临时词表 |
 
@@ -25,5 +26,6 @@
 - [ ] 第二次按键时不选输入框。等成稿后再定位光标，应能直接用 ⌘V 或 Ctrl+V 粘贴。
 - [ ] 第二次按键后切换到其他应用，确认不会把内容写入新目标。密码框也不应收到自动输入。
 - [ ] 用临时文本验证剪贴板恢复及复制冲突，录音中按 Esc 验证取消。预期见[行为约定](behavior.md)。
+- [ ] Mac 正式版在运行时，开发版提示全局键暂停，按钮试写可录音识别。退出正式版并允许开发版辅助功能后，验证全局按键和跨应用输入。重新启动正式版后确认开发版再次暂停全局键。
 
 Windows 的 `test_stop_windows.py`、`test_web.py` 和 `test_ui.py` 会操作窗口，不包含在离屏测试内。自动回归也不验证首次授权、真实麦克风、云端识别质量、iPhone 真机或全新电脑安装。

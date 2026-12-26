@@ -13,6 +13,14 @@ final class Keys {
   var onInput: () -> Void = {}
   var active = false
   var key: Int { UserDefaults.standard.bool(forKey: "rightOption") ? 61 : 63 }
+  func uninstall() {
+    if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+    if let tap { CFMachPortInvalidate(tap) }
+    tap = nil
+    source = nil
+    pressed = false
+    chord = false
+  }
   func install() {
     if let tap = tap {
       CGEvent.tapEnable(tap: tap, enable: true)

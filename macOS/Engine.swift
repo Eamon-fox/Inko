@@ -9,15 +9,35 @@ struct Issue: LocalizedError {
   var errorDescription: String? { reason }
 }
 
+enum AppProfile: String {
+  case installed = "local.voiceink.mac"
+  case development = "local.voiceink.preview"
+
+  #if VOICEINK_DEV
+  static let current = AppProfile.development
+  #else
+  static let current = AppProfile.installed
+  #endif
+
+  var dataFolder: String { self == .development ? "VoiceInkDev" : "VoiceInkLab" }
+  var title: String { self == .development ? "声笺开发版" : "声笺" }
+  func pausesHotkey(installedRunning: Bool) -> Bool {
+    self == .development && installedRunning
+  }
+  func keySource(useInstalled: Bool) -> AppProfile {
+    useInstalled ? .installed : self
+  }
+}
+
 enum Vault {
-  static func query(_ name: String) -> [String: Any] {
+  static func query(_ name: String, profile: AppProfile = .current) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "local.voiceink.mac", kSecAttrAccount as String: name,
+      kSecAttrService as String: profile.rawValue, kSecAttrAccount as String: name,
     ]
   }
-  static func read(_ name: String) throws -> Data? {
-    var q = query(name)
+  static func read(_ name: String, profile: AppProfile = .current) throws -> Data? {
+    var q = query(name, profile: profile)
     q[kSecReturnData as String] = true
     var result: CFTypeRef?
     let status = SecItemCopyMatching(q as CFDictionary, &result)
@@ -35,8 +55,9 @@ enum Vault {
       : result
     guard status == errSecSuccess else { throw Issue("钥匙串写入失败 (\(status))") }
   }
-  static func key() throws -> String {
-    guard let data = try read("dashscope"), let key = String(data: data, encoding: .utf8),
+  static func key(useInstalled: Bool = false) throws -> String {
+    let source = AppProfile.current.keySource(useInstalled: useInstalled)
+    guard let data = try read("dashscope", profile: source), let key = String(data: data, encoding: .utf8),
       key.hasPrefix("sk-")
     else { throw Issue("请先设置百炼密钥") }
     return key
@@ -65,7 +86,7 @@ struct Entry: Codable, Identifiable {
 }
 enum Local {
   static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-    "Library/Application Support/VoiceInkLab")
+    "Library/Application Support/" + AppProfile.current.dataFolder)
   static let dict = dir.appendingPathComponent("words.json")
   static let history = dir.appendingPathComponent("history.enc")
   static func words() throws -> [String] {
