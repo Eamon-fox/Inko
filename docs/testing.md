@@ -46,6 +46,7 @@ Windows 的 `test_stop_windows.py`、`test_right_alt_interactive.py` 和 `test_w
 
 ## 首次使用与独立安装包
 
+- Mac 登录项回归用独立偏好域和模拟注册操作，验证系统和用户「应用程序」目录、首次启动、关闭后重启、旧用户、待批准、注册失败和开发版隔离。实机验收时在全新测试账户首次打开正式版，检查登录项，注销再登录，关闭开关后重复。不要更改日常账户的登录项。
 - 新配置打开引导。授权前后返回应用，确认状态会刷新。模拟失去辅助功能、监听启动失败和按键超时，检查修复提示。按键测试不得启动录音。
 - Mac 用 Fn 切换输入法时应提示冲突。表情弹窗由用户确认，可改右 Option 再试。不要替用户修改系统快捷键。
 - Windows 离屏测试用临时配置检查静音、按键超时、连接失败、三项通过、样本试写、重启与旧版配置迁移。硬件和安装入口的单独验收见 [Windows 说明](../windows/README.md)。独立分发使用 Python 3.10 x64 干净虚拟环境，安装 requirements.txt（PySide6 可只装同版本 PySide6-Essentials）及 PyInstaller 6.19.0。先运行 verify.ps1 -Package，再运行 package-standalone.ps1 -Python 指定虚拟环境的 python.exe。脚本会用临时配置离屏检查首次启动、按键测试与资源，随后生成安装器。

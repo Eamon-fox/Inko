@@ -1,6 +1,27 @@
 import AVFoundation
 import Carbon.HIToolbox
 import SwiftUI
+import ServiceManagement
+
+// Resolve the default once. A later "not registered" can be an explicit user choice.
+enum LoginDefault {
+  static let key = "loginDefaultEvaluated"
+
+  static func inApplications(_ bundle: URL) -> Bool {
+    let path = bundle.resolvingSymlinksInPath().path
+    let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+    return path.hasPrefix("/Applications/") || path.hasPrefix(home + "/Applications/")
+  }
+
+  static func apply(profile: AppProfile, bundle: URL, existingUser: Bool,
+                    status: SMAppService.Status, defaults: UserDefaults,
+                    register: () throws -> Void) rethrows {
+    guard profile == .installed, inApplications(bundle), !defaults.bool(forKey: key) else { return }
+    defaults.set(true, forKey: key)
+    guard !existingUser, status == .notRegistered else { return }
+    try register()
+  }
+}
 
 // Only compare the input source during a user-initiated test. Never store it.
 struct ShortcutTest {
@@ -149,7 +170,10 @@ extension Desk {
   }
   func windowWillClose(_ notification: Notification) { endTest() }
   func applicationDidBecomeActive(_ notification: Notification) {
-    if window != nil { check() }
+    if window != nil {
+      refreshLogin()
+      check()
+    }
   }
   func keyboardSettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
@@ -170,6 +194,17 @@ extension Home {
       action().fixedSize()
     }.padding(.vertical, 8)
   }
+  @ViewBuilder var loginControl: some View {
+    HStack {
+      Toggle("登录 Mac 时启动 Inko", isOn: Binding(get: { d.loginStatus == .enabled }, set: d.setLogin))
+      if d.loginStatus == .requiresApproval || d.loginFailed || d.loginStatus == .notFound {
+        Text(d.loginStatus == .requiresApproval ? "等待系统允许" : "请检查登录项")
+          .font(.caption).foregroundStyle(.secondary)
+        Button("打开登录项") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(.link)
+      }
+    }
+  }
+
   @ViewBuilder var guide: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 4) {
@@ -230,6 +265,10 @@ extension Home {
               Button("打开键盘设置") { d.keyboardSettings() }
             }
           }.font(.callout).padding(.leading, 30)
+        }
+        if !d.development {
+          Divider()
+          loginControl
         }
         Divider()
         step("试说一句", d.lastFailure ?? (d.trialSucceeded ? "已成功识别" :

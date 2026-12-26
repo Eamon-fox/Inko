@@ -55,7 +55,8 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   @Published var recordingLimit = RecordingLimit.saved() {
     didSet { UserDefaults.standard.set(recordingLimit.rawValue, forKey: RecordingLimit.key) }
   }
-  @Published var login = SMAppService.mainApp.status == .enabled
+  @Published var loginStatus: SMAppService.Status = .notRegistered
+  @Published var loginFailed = false
   var overlay = Overlay()
   var keys = Keys()
   var item: NSStatusItem!
@@ -85,6 +86,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     updateIcon()
     do { words = try Local.words() } catch { dictOK = false }
     refreshData()
+    configureLogin()
     window = InkoWindow(
       contentRect: NSRect(x: 0, y: 0, width: 784, height: 522),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -342,16 +344,42 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     _ = AXIsProcessTrustedWithOptions(options)
     privacy("Accessibility")
   }
+  func configureLogin() {
+    guard !development else { return }
+    let existing = setupComplete || previouslyTrusted || hasKey || keyIssue != nil
+      || FileManager.default.fileExists(atPath: Local.dir.path)
+    do {
+      try LoginDefault.apply(profile: .current, bundle: Bundle.main.bundleURL, existingUser: existing,
+                             status: SMAppService.mainApp.status, defaults: .standard) {
+        try SMAppService.mainApp.register()
+      }
+    } catch { loginFailed = true }
+    refreshLogin()
+  }
+  func refreshLogin() {
+    guard !development else { return }
+    loginStatus = SMAppService.mainApp.status
+    if loginStatus == .enabled { loginFailed = false }
+  }
   func setLogin(_ enable: Bool) {
+    guard !development else { return }
+    UserDefaults.standard.set(true, forKey: LoginDefault.key)
+    refreshLogin()
+    if enable && loginStatus == .requiresApproval {
+      SMAppService.openSystemSettingsLoginItems()
+      return
+    }
     do {
       if enable {
         try SMAppService.mainApp.register()
       } else {
         try SMAppService.mainApp.unregister()
       }
-      login = SMAppService.mainApp.status == .enabled
-      message = SMAppService.mainApp.status == .requiresApproval ? "请在系统登录项中允许 Inko" : "设置已保存"
-    } catch { message = "请检查系统登录项" }
+      loginFailed = false
+    } catch { loginFailed = true }
+    refreshLogin()
+    message = loginStatus == .requiresApproval ? "请在系统登录项中允许 Inko"
+      : (loginFailed || (loginStatus == .enabled) != enable ? "请检查系统登录项" : "设置已保存")
   }
   func saveWords(_ list: [String]) {
     guard dictOK else {
@@ -876,9 +904,7 @@ struct Home: View {
           if !enabled { d.watcher.cancel(); d.prompt.hide(); d.pending.removeAll() }
         }))
         Text("成功写入后在本机匹配词典，供后续口述参考。新词经你确认才加入。").font(.caption).foregroundStyle(.secondary)
-        if !d.development {
-          Toggle("登录 Mac 时启动 Inko", isOn: Binding(get: { d.login }, set: d.setLogin))
-        }
+        if !d.development { loginControl }
         Text("语音实时发送至阿里云百炼，历史仅在此 Mac 加密保存。不会自动发送消息。").font(.caption).foregroundStyle(.secondary)
       }.padding(3)
     }

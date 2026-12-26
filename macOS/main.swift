@@ -1,6 +1,7 @@
 import AVFoundation
 import Cocoa
 import CryptoKit
+import ServiceManagement
 
 let args = CommandLine.arguments
 func finish(_ s: String, _ c: Int32 = 0) -> Never {
@@ -39,6 +40,47 @@ if args.contains("--test-development") {
 }
 if args.contains("--test-setup") {
   NSApplication.shared.setActivationPolicy(.prohibited)
+  // The real app's login registration and preferences must not change during testing.
+  let suite = "Inko.login.tests.\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: suite)!
+  let installed = URL(fileURLWithPath: "/Applications/Inko.app")
+  let userApp = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Inko.app")
+  var registrations = 0
+  func launch(_ profile: AppProfile = .installed, bundle: URL = installed,
+              existing: Bool = false, status: SMAppService.Status = .notRegistered) {
+    LoginDefault.apply(profile: profile, bundle: bundle, existingUser: existing,
+                       status: status, defaults: defaults) { registrations += 1 }
+  }
+  launch(.development)
+  launch(bundle: URL(fileURLWithPath: "/Volumes/Inko/Inko.app"))
+  launch(bundle: URL(fileURLWithPath: "/Applications-test/Inko.app"))
+  precondition(registrations == 0 && !defaults.bool(forKey: LoginDefault.key))
+  launch()
+  launch()  // User removed the item from System Settings.
+  precondition(registrations == 1)
+  defaults.removePersistentDomain(forName: suite)
+  launch(bundle: userApp)
+  precondition(registrations == 2)
+  for status in [SMAppService.Status.enabled, .requiresApproval, .notFound] {
+    defaults.removePersistentDomain(forName: suite)
+    launch(status: status)
+    launch()
+    precondition(registrations == 2)
+  }
+  defaults.removePersistentDomain(forName: suite)
+  launch(existing: true)
+  launch()
+  precondition(registrations == 2)
+  defaults.removePersistentDomain(forName: suite)
+  do {
+    try LoginDefault.apply(profile: .installed, bundle: installed, existingUser: false,
+                           status: .notRegistered, defaults: defaults) { throw Issue("test") }
+    preconditionFailure("Expected a registration error")
+  } catch {}
+  launch()
+  precondition(registrations == 2)
+  defaults.removePersistentDomain(forName: suite)
+  print("OK login default, opt-out, existing installs, approval, failure and dev isolation")
   for phase in [Phase.idle, .listening, .busy] {
     for development in [false, true] {
       let image = MenuBarIcon.image(phase: phase, development: development)

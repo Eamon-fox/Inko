@@ -5,6 +5,9 @@ Inko  ·  Mac 安装指南
 把窗口里的 Inko 拖到「应用程序」（Applications）文件夹。
 复制完成后，从「应用程序」打开 Inko。不要直接在安装窗口里运行。
 
+首次安装后，从「应用程序」打开 Inko 会默认开启登录时启动。
+如果系统要求批准，点「打开登录项」允许 Inko。可随时在 Inko 设置中关闭「登录 Mac 时启动 Inko」。
+
 二、如果首次打开时看到 “Apple could not verify…”
 
 Inko 使用本地签名，尚未经过 Apple 公证。请确认安装包来自
