@@ -16,6 +16,7 @@ fi
 swiftc -swift-version 5 -target arm64-apple-macos14.0 -O Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift -o "$app/Contents/MacOS/Inko"
 codesign --force --sign - --identifier local.voiceink.mac "$app"
 codesign --verify --strict "$app"
+"$app/Contents/MacOS/Inko" --test-model
 "$app/Contents/MacOS/Inko" --test-recording-limit
 "$app/Contents/MacOS/Inko" --test-hints
 "$app/Contents/MacOS/Inko" --test-clipboard

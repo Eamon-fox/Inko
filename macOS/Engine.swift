@@ -118,6 +118,29 @@ enum Local {
   }
 }
 
+enum SpeechModel {
+  static let defaultID = "qwen-audio-3.1-asr-flash-message"
+  static let key = "messageModelID"
+
+  static func normalized(_ input: String) -> String? {
+    let id = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !id.lowercased().hasPrefix("sk-"),
+      id.range(of: #"^[A-Za-z0-9][A-Za-z0-9._:-]*\z"#, options: .regularExpression) != nil
+    else { return nil }
+    return id
+  }
+
+  static func saved(in defaults: UserDefaults = .standard) -> String {
+    defaults.string(forKey: key).flatMap(normalized) ?? defaultID
+  }
+
+  static func save(_ input: String, in defaults: UserDefaults = .standard) throws -> String {
+    guard let id = normalized(input) else { throw Issue("请填写模型 ID，不能填密钥、网址或空格") }
+    defaults.set(id, forKey: key)
+    return id
+  }
+}
+
 enum RecordingLimit: Int, CaseIterable {
   case fiveMinutes = 300, tenMinutes = 600, fifteenMinutes = 900, thirtyMinutes = 1800
 
@@ -134,6 +157,7 @@ enum RecordingLimit: Int, CaseIterable {
 
 final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   let recordingLimit: RecordingLimit
+  private let modelID: String
   private let socket: URLSessionWebSocketTask
   private let session: URLSession
   private let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -142,8 +166,9 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   private var work: Task<Void, Never>?
   private var watchdog: Task<Void, Never>?
   private var callback: ((Result<String, Error>) -> Void)?
-  init(key: String, recordingLimit: RecordingLimit = .tenMinutes) {
+  init(key: String, recordingLimit: RecordingLimit = .tenMinutes, modelID: String = SpeechModel.saved()) {
     self.recordingLimit = recordingLimit
+    self.modelID = modelID
     var req = URLRequest(url: URL(string: "wss://dashscope.aliyuncs.com/api-ws/v1/inference")!)
     req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
     let config = URLSessionConfiguration.ephemeral
@@ -179,25 +204,26 @@ final class Stream: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
       let h = json["header"] as? [String: Any], let event = h["event"] as? String
     else { throw Issue("返回格式错误") }
-    if event == "task-failed" { throw Issue("百炼请求失败，请检查密钥和额度") }
+    if event == "task-failed" { throw Issue("百炼请求失败，请检查模型 ID、密钥和额度") }
     return (event, json["payload"] as? [String: Any] ?? [:])
   }
   private(set) var termCount = 0
   private(set) var inputTokens: Int?
-  func run(words: HintSnapshot, polish: Bool) async throws -> String {
+  func runPayload(words: HintSnapshot, polish: Bool) -> [String: Any] {
     var params: [String: Any] = [
       "sample_rate": 16000, "format": "pcm", "disfluency_removal_enabled": polish,
       "intermediate_result_enabled": false,
     ]
     let terms = words.terms
-    termCount = terms.count
     if !terms.isEmpty { params["vocabulary"] = terms }
-    try await send(
-      "run-task",
-      [
-        "model": "qwen-audio-3.1-asr-flash-message", "task_group": "audio", "task": "asr",
-        "function": "recognition", "parameters": params, "input": [String: String](),
-      ])
+    return [
+      "model": modelID, "task_group": "audio", "task": "asr",
+      "function": "recognition", "parameters": params, "input": [String: String](),
+    ]
+  }
+  func run(words: HintSnapshot, polish: Bool) async throws -> String {
+    termCount = words.terms.count
+    try await send("run-task", runPayload(words: words, polish: polish))
     guard try await read().0 == "task-started" else { throw Issue("百炼未启动") }
     let sender = Task {
       do {

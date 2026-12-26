@@ -26,6 +26,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   var recent: [RecentContext] = []
   var contextID = UUID()
   @Published var keyName = UserDefaults.standard.bool(forKey: "rightOption") ? "右 Option" : "Fn"
+  @Published var modelID = SpeechModel.saved()
   @Published var recordingLimit = RecordingLimit.saved() {
     didSet { UserDefaults.standard.set(recordingLimit.rawValue, forKey: RecordingLimit.key) }
   }
@@ -345,7 +346,8 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
     target = nil
     changed = false
     do {
-      let net = Stream(key: try Vault.key(useInstalled: useInstalledKey), recordingLimit: recordingLimit)
+      let net = Stream(key: try Vault.key(useInstalled: useInstalledKey),
+                       recordingLimit: recordingLimit, modelID: modelID)
       let device = Mic()
       stream = net
       mic = device
@@ -460,6 +462,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
 struct Home: View {
   @ObservedObject var d: Desk
   @State var secret = ""
+  @State private var modelDraft = SpeechModel.saved()
   @State var word = ""
   @State var search = ""
   @AppStorage("noWords") var noWords = false
@@ -503,7 +506,7 @@ struct Home: View {
           }.buttonStyle(.plain)
         }
         Spacer()
-        Label(d.ready ? "千问 3.1 已就绪" : d.trialReady ? "可在应用内试写" : "等待配置",
+        Label(d.ready ? "千问已就绪" : d.trialReady ? "可在应用内试写" : "等待配置",
               systemImage: "circle.fill").font(.caption)
           .foregroundStyle(d.ready ? Color.green : accent)
         Button("退出 " + AppProfile.current.title, action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
@@ -514,7 +517,9 @@ struct Home: View {
         HStack {
           Text(pages[d.page]).font(.system(size: 23, weight: .semibold))
           Spacer()
-          Text("千问 3.1 Message").font(.caption).foregroundStyle(.secondary)
+          Text(d.modelID == SpeechModel.defaultID ? "千问 3.1 Message" : d.modelID)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            .help(d.modelID)
         }
         if d.hotkeyPaused {
           Text("正式版正在运行。开发版可在「口述」页试写，退出正式版后可用全局口述键。")
@@ -631,6 +636,13 @@ struct Home: View {
     if d.words.contains(w) { d.boost(w) }
     word = ""
   }
+  private func saveModel() {
+    do {
+      d.modelID = try SpeechModel.save(modelDraft)
+      modelDraft = d.modelID
+      d.message = "模型 ID 已保存，下次口述生效"
+    } catch { d.message = error.localizedDescription }
+  }
   var config: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 13) {
@@ -694,6 +706,25 @@ struct Home: View {
             }.disabled(secret.isEmpty)
           }
         }
+        VStack(alignment: .leading, spacing: 5) {
+          HStack {
+            Text("模型 ID")
+            TextField("输入模型 ID", text: $modelDraft)
+              .textFieldStyle(.roundedBorder).autocorrectionDisabled().onSubmit(saveModel)
+            Menu {
+              Button("默认 · " + SpeechModel.defaultID) { modelDraft = SpeechModel.defaultID }
+              if d.modelID != SpeechModel.defaultID {
+                Button("当前 · " + d.modelID) { modelDraft = d.modelID }
+              }
+            } label: {
+              Image(systemName: "chevron.down")
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+              .accessibilityLabel("选择模型 ID").help("选择默认或当前模型")
+            Button("保存模型", action: saveModel).disabled(modelDraft == d.modelID)
+          }
+          Text("可直接输入兼容百炼 Message 语音识别接口的模型 ID。")
+            .font(.caption).foregroundStyle(.secondary)
+        }.disabled(d.active)
         Toggle("千问原生润色", isOn: Binding(get: { !noPolish }, set: { noPolish = !$0 }))
         Toggle("使用动态热词", isOn: Binding(get: { !noWords }, set: { noWords = !$0; d.clearContext() }))
         Toggle("参考最近写入的窗口", isOn: Binding(get: { !noContext }, set: { noContext = !$0; d.clearContext() })).disabled(noWords)

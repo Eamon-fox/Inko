@@ -81,6 +81,15 @@ class MessageTests(unittest.TestCase):
         self.assertEqual(stream.usage["duration"], 2)
         self.assertEqual(stream.key, "")
 
+    def test_switch_model_only_changes_model(self):
+        baseline, custom = Socket(), Socket()
+        model = "Example-ASR_v2.1-message"
+        for fake, options in [(baseline, {}), (custom, {"model": model})]:
+            stream = CloudStream("fake", {"Example": 4}, False, connector=lambda *a, **k: fake, **options)
+            stream.finish(2)
+        self.assertEqual(baseline.request["model"], "qwen-audio-3.1-asr-flash-message")
+        self.assertEqual(custom.request, dict(baseline.request, model=model))
+
     def test_stop(self):
         for mode, reason in [("denied", "权限"), ("hang", "超时"), ("cancel", "")]:
             fake = Socket(mode)

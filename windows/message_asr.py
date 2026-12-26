@@ -9,6 +9,13 @@ MODEL = "qwen-audio-3.1-asr-flash-message"
 ENDPOINT = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
 
 
+def normalized_model(value):
+    model = value.strip()
+    if model.lower().startswith("sk-") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", model):
+        return None
+    return model
+
+
 def vocabulary(words):
     if isinstance(words, dict):
         return bounded(words.items())
@@ -22,8 +29,9 @@ def suspicious(text, seconds):
 
 
 class CloudStream:
-    def __init__(self, key, words=(), polish=True, *, connector=None):
+    def __init__(self, key, words=(), polish=True, *, model=MODEL, connector=None):
         self.key = key
+        self.model = model
         self.audio = queue.Queue()
         self.done = threading.Event()
         self.abort = threading.Event()
@@ -63,7 +71,7 @@ class CloudStream:
                 self.error = (
                     "检查百炼密钥或模型权限"
                     if any(s in code for s in ["auth", "access", "denied", "invalidapi"])
-                    else "百炼服务拒绝请求"
+                    else "百炼服务拒绝请求，请检查模型 ID 和额度"
                 )
                 raise RuntimeError()
             return data["header"]["event"], data.get("payload", {})
@@ -94,7 +102,7 @@ class CloudStream:
                     task_group="audio",
                     task="asr",
                     function="recognition",
-                    model=MODEL,
+                    model=self.model,
                     parameters=self.params,
                     input={},
                 ),

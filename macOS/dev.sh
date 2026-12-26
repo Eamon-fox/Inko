@@ -24,6 +24,7 @@ done
 codesign --verify --strict "$app"
 if [[ "${1:-}" == "--check" ]]; then
     "$binary" --test-development
+    "$binary" --test-model
     "$binary" --test-recording-limit
     "$binary" --test-hints
     "$binary" --test-clipboard

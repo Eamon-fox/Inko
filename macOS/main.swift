@@ -37,6 +37,35 @@ if args.contains("--test-development") {
   precondition(!testDesk.trialReady && !testDesk.ready)
   finish("OK development profile, hotkey policy and keychain isolation")
 }
+if args.contains("--test-model") {
+  let suite = "Inko.tests.\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: suite)!
+  precondition(SpeechModel.saved(in: defaults) == "qwen-audio-3.1-asr-flash-message")
+  let custom = "Example-ASR_v2.1-message"
+  let saved = try SpeechModel.save("  " + custom + "\n", in: defaults)
+  precondition(saved == custom && SpeechModel.saved(in: defaults) == custom)
+  for invalid in ["", " ", "two IDs", "sk-example", "https://example.org"] {
+    precondition((try? SpeechModel.save(invalid, in: defaults)) == nil)
+    precondition(SpeechModel.saved(in: defaults) == custom)
+  }
+  // Inspect the real run-task payload without starting either socket.
+  let first = Stream(key: "fake", modelID: SpeechModel.saved(in: defaults))
+  _ = try SpeechModel.save(SpeechModel.defaultID, in: defaults)
+  let next = Stream(key: "fake", modelID: SpeechModel.saved(in: defaults))
+  let hints = HintSnapshot(["Example": 4])
+  var payload = first.runPayload(words: hints, polish: false)
+  let baseline = next.runPayload(words: hints, polish: false)
+  precondition(payload["model"] as? String == custom)
+  precondition(baseline["model"] as? String == SpeechModel.defaultID)
+  payload["model"] = SpeechModel.defaultID
+  precondition(NSDictionary(dictionary: payload).isEqual(to: baseline))
+  first.cancel()
+  next.cancel()
+  defaults.set("bad id", forKey: SpeechModel.key)
+  precondition(SpeechModel.saved(in: defaults) == SpeechModel.defaultID)
+  defaults.removePersistentDomain(forName: suite)
+  finish("OK Message model settings and payload")
+}
 if args.contains("--test-recording-limit") {
   let suite = "Inko.tests.\(UUID().uuidString)"
   let defaults = UserDefaults(suiteName: suite)!

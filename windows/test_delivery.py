@@ -54,6 +54,35 @@ class Delivery(unittest.TestCase):
         s.raw = self.text
         return s
 
+    def test_cloud_model_setting(self):
+        win = self.win
+        combo = win.model_combo
+        self.assertTrue(win.model_row.isHidden())
+        win.to_cloud()
+        self.assertFalse(win.model_row.isHidden())
+        self.assertEqual(combo.currentText(), app.MODEL)
+        custom = "Example-ASR_v2.1-message"
+        win.secret.setText("sk-" + "x" * 15)
+        combo.setEditText("  " + custom + " ")
+        win.save()
+        self.assertEqual(combo.currentText(), custom)
+        self.assertEqual(win.store.get("message_model_id"), custom)
+        self.assertNotIn("3.1", win.badge.text())
+        for invalid in ("", " ", "two IDs", "sk-example", "https://example.org"):
+            combo.setEditText(invalid)
+            win.save()
+            self.assertIn("模型 ID", win.statuscfg.text())
+            self.assertEqual(win.store.get("message_model_id"), custom)
+        with patch.object(app, "CloudStream") as cloud:
+            for kind in ("external", "sample"):
+                win.begin(kind)
+                self.assertEqual(cloud.call_args.kwargs["model"], custom)
+                win.cancel()
+        combo.setCurrentIndex(0)
+        win.save()
+        self.assertEqual(win.store.get("message_model_id"), app.MODEL)
+        self.assertEqual(win.store.get("key"), "sk-" + "x" * 15)
+
     def test_recording_limit_settings(self):
         combo = self.win.limit_combo
         self.assertEqual(combo.currentData(), 600)

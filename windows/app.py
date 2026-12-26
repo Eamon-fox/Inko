@@ -1,7 +1,7 @@
 import sys, os, time, threading, traceback, math, wave, queue, difflib, datetime
 from pathlib import Path
 from engine import Whisper, LocalWriter, tidy, checked, voiced, ROOT, np
-from message_asr import CloudStream, suspicious
+from message_asr import MODEL, CloudStream, normalized_model, suspicious
 from window_hints import WindowHints, recent_model, Snapshot, boost_word
 from edit_tracking import EditWatcher, read_field, field_value
 from hotwords import MAX_TERMS
@@ -15,7 +15,7 @@ import sounddevice as sd
 HOME = Path(os.environ["LOCALAPPDATA"]) / "VoiceInkLab"
 WINDOW_TITLE = "Inko · 语音输入"
 SHOW_MAIN = win32con.WM_APP + 114
-MODES = ["本机识别 + Qwen 润色", "本机识别 + 基础整理", "千问 3.1 Message · 推荐"]
+MODES = ["本机识别 + Qwen 润色", "本机识别 + 基础整理", "千问 Message · 推荐"]
 RECORDING_LIMITS = (300, 600, 900, 1800)
 
 
@@ -156,6 +156,7 @@ class Session:
         self.changed = False
         self.delivering = False
         self.mode = window.mode
+        self.model_id = window.model_id
         self.limit_seconds = recording_limit(window.store)
         self.words = []
         self.key = window.store.get("key") if self.mode == 2 else ""
@@ -181,7 +182,7 @@ class Session:
         self.skip = threading.Event()
         self.aborted = threading.Event()
         self.note = ""
-        self.source = ["本机 AI", "本机基础", "千问 3.1"][self.mode]
+        self.source = ["本机 AI", "本机基础", "千问 3.1" if self.model_id == MODEL else "千问 Message"][self.mode]
         self.overflow = False
         self.opening = False
 
@@ -227,6 +228,7 @@ class Main(QWidget):
         self.resize(980, 650)
         self.setMinimumSize(880, 595)
         self.store = Store(folder)
+        self.model_id = normalized_model(self.store.get("message_model_id")) or MODEL
         self.hints = WindowHints(recent_model(self.store))
         self.watcher = EditWatcher(self.correction.emit)
         self.correction.connect(self.on_correction)
@@ -326,7 +328,7 @@ class Main(QWidget):
 
     def page_home(self):
         lay, head = self.page("口述")
-        self.cloud_link = btn("启用千问 3.1", self.to_cloud, "link")
+        self.cloud_link = btn("启用千问 Message", self.to_cloud, "link")
         head.addWidget(self.cloud_link)
         self.badge = label("本机模式", 12, "#277461", 600)
         self.badge.setStyleSheet(
@@ -441,6 +443,19 @@ class Main(QWidget):
         self.secret.setEchoMode(QLineEdit.Password)
         self.secret.setClearButtonEnabled(False)
         cfg.addWidget(self.secret)
+        self.model_row = QWidget()
+        model_layout = box(self.model_row, False)
+        model_layout.addWidget(label("模型 ID", 15, INK, 600))
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(True)
+        self.model_combo.lineEdit().setStyleSheet("border: none; padding: 0;")
+        self.model_combo.setInsertPolicy(QComboBox.NoInsert)
+        self.model_combo.setCompleter(None)
+        self.model_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.model_combo.setAccessibleName("模型 ID")
+        self.show_model_id()
+        model_layout.addWidget(self.model_combo, 1)
+        cfg.addWidget(self.model_row)
         self.polish_toggle = QCheckBox("千问原生润色（去掉语气词、重复和口误）")
         self.words_toggle = QCheckBox("动态热词 · 按近期使用和手动纠正选词，每次最多 30 条")
         self.context_toggle = QCheckBox("参考最近写入的窗口，仅发送匹配的词典词条")
@@ -512,16 +527,24 @@ class Main(QWidget):
         self.models.setCurrentIndex(2)
         self.secret.setFocus()
 
+    def show_model_id(self):
+        self.model_combo.clear()
+        self.model_combo.addItem(MODEL)
+        if self.model_id != MODEL:
+            self.model_combo.addItem(self.model_id)
+        self.model_combo.setCurrentIndex(self.model_combo.count() - 1)
+
     def describe(self):
         idx = self.models.currentIndex()
         self.modelinfo.setText(
             [
                 "Whisper small + 本机 Qwen3 8B。首次加载较慢，预热后更快，空闲 20 分钟释放润色模型。仅使用本机回环地址。",
                 "Whisper small + 词典与标点规则。适合需要节省显存时使用，不做语义改写。",
-                "百炼北京地域 · 按量计费。录音时实时发送语音，失败回退本机 CPU。原生润色与识别同时完成，等待时再按口述键会切至本机取原文。",
+                "百炼北京地域 · 按量计费。录音时实时发送语音，失败回退本机 CPU。原生润色与识别同时完成，等待时再按口述键会切至本机取原文。可直接输入兼容 Message 语音识别接口的模型 ID。",
             ][idx]
         )
         self.secret.setVisible(idx == 2)
+        self.model_row.setVisible(idx == 2)
         self.polish_toggle.setVisible(idx == 2)
         self.words_toggle.setVisible(idx == 2)
         self.context_toggle.setVisible(idx == 2)
@@ -537,6 +560,12 @@ class Main(QWidget):
             self.statuscfg.setText("请先结束口述。")
             return
         mode = self.models.currentIndex()
+        model_id = normalized_model(self.model_combo.currentText())
+        if mode == 2 and not model_id:
+            self.statuscfg.setText("请填写模型 ID，不能填密钥、网址或空格。")
+            self.model_combo.setFocus()
+            self.notice(self.statuscfg.text())
+            return
         key = self.secret.text().strip()
         hot = self.combo.currentText()
         if mode == 2 and not (key or self.store.get("key")):
@@ -559,6 +588,10 @@ class Main(QWidget):
             self.hot = hot
         if mode == 2 and key:
             self.store.set("key", key)
+        if mode == 2:
+            self.store.set("message_model_id", model_id)
+            self.model_id = model_id
+            self.show_model_id()
         self.secret.clear()
         for toggle, k in [
             (self.polish_toggle, "polish"),
@@ -926,7 +959,9 @@ class Main(QWidget):
         self.demo.setText("  试跑 15 秒样本")
         self.demo.setIcon(icon("play"))
         self.cloud_link.setVisible(self.mode != 2)
-        self.badge.setText(["●  本机 AI", "●  本机基础", "●  千问 3.1 Message"][self.mode])
+        cloud = "千问 3.1 Message" if self.model_id == MODEL else "千问 Message"
+        self.badge.setText("●  " + ["本机 AI", "本机基础", cloud][self.mode])
+        self.badge.setToolTip(self.model_id if self.mode == 2 else "")
         self.backend.setText("●  " + (self.backend_msg if self.mode != 2 else "云端模式已开启"))
         if not self.armed:
             self.feedback.setText("全局键被占用，请在设置里更换，或直接点击开始口述。")
@@ -1029,7 +1064,7 @@ class Main(QWidget):
             if kind == "sample":
                 s.source += " · 样本"
             if s.mode == 2:
-                s.cloud = CloudStream(s.key, s.hints, s.polish)
+                s.cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
                 for i in range(0, len(pcm), 3200):
                     s.cloud.audio.put(pcm[i : i + 3200])
             self.finish(s, time.perf_counter())
@@ -1050,7 +1085,7 @@ class Main(QWidget):
             s.stream.start()
             stage = "识别服务"
             if s.mode == 2:
-                cloud = CloudStream(s.key, s.hints, s.polish)
+                cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
                 with s.audio_lock:
                     for block in s.chunks:
                         cloud.audio.put(block)
