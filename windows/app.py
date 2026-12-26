@@ -1,6 +1,6 @@
 import sys, os, time, threading, traceback, math, wave, queue, difflib, datetime
 from pathlib import Path
-from engine import Whisper, LocalWriter, tidy, checked, voiced, ROOT, np
+from engine import voiced, ROOT, np
 from message_asr import MODEL, CloudStream, normalized_model, suspicious, valid_key
 from window_hints import WindowHints, recent_model, Snapshot, boost_word
 from edit_tracking import EditWatcher, read_field, field_value
@@ -15,7 +15,6 @@ import sounddevice as sd
 HOME = Path(os.environ["LOCALAPPDATA"]) / "VoiceInkLab"
 WINDOW_TITLE = "Inko · 语音输入"
 SHOW_MAIN = win32con.WM_APP + 114
-MODES = ["本机识别 + Qwen 润色", "本机识别 + 基础整理", "千问 Message · 推荐"]
 RECORDING_LIMITS = (300, 600, 900, 1800)
 KEY_URL = "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"
 
@@ -173,21 +172,16 @@ class Session:
         self.target = target
         self.changed = False
         self.delivering = False
-        self.mode = window.mode
         self.model_id = window.model_id
         self.limit_seconds = recording_limit(window.store)
-        self.words = []
-        self.key = window.store.get("key") if self.mode == 2 else ""
+        self.key = window.store.get("key")
         self.polish = window.store.get("polish", "1") == "1"
         self.use_words = window.store.get("use_words", "1") == "1"
         self.context = window.store.get("window_hints", "1") == "1"
         self.hints = Snapshot({})
-        if self.mode != 2:
-            self.words = window.store.words()[:200]
-        elif self.use_words:
+        if self.use_words:
             local = window.pad.toPlainText()[-1200:] if kind == "pad" and self.context else ""
             self.hints = window.hints.prepare(None, self.context, local)
-            self.words = [(term, "") for term in self.hints()]
         self.chunks = []
         self.audio_lock = threading.Lock()
         self.level = 0.0
@@ -197,12 +191,9 @@ class Session:
         self.stop = 0
         self.raw = ""
         self.asr = 0
-        self.skip = threading.Event()
         self.aborted = threading.Event()
-        self.note = ""
-        self.source = ["本机 AI", "本机基础", "千问 3.1" if self.model_id == MODEL else "千问 Message"][self.mode]
+        self.source = "千问 3.1" if self.model_id == MODEL else "千问 Message"
         self.overflow = False
-        self.opening = False
 
     def audio(self, data, frames, tm, status):
         if self.aborted.is_set() or self.stop:
@@ -227,7 +218,6 @@ class Session:
 
     def cancel(self):
         self.aborted.set()
-        self.skip.set()
         if self.cloud:
             self.cloud.cancel()
         self.close()
@@ -252,21 +242,13 @@ class Main(QWidget):
         self.correction.connect(self.on_correction)
         self.pending_words = []
         self.suggestion = WordSuggestion(self.accept_word, self.dismiss_word)
-        self.writer = LocalWriter()
-        self.recog = Whisper()
-        self.backup = Whisper(cpu_only=True)
-        self.mode = int(self.store.get("mode", "2" if self.store.get("key") else "0"))
-        if self.mode == 2 and not self.store.get("key"):
-            self.mode = 0
-        self.hot = self.store.get("hot", "F8")
+        # An older profile may retain a key after explicitly opting out of cloud recognition.
+        self.configured = self.store.get("mode", "2") == "2" and valid_key(self.store.get("key"))
+        self.hot = self.store.get("hot", "右 Alt")
         self.session = None
         self.lastpress = 0
         self.previous = False
         self.armed = False
-        self.ready = False
-        self.llm_ready = False
-        self.loading = False
-        self.backend_msg = "准备本机模型"
         self.worker_result.connect(self.receive)
         self.bar = FloatBar()
         self.fade = QTimer(self)
@@ -279,25 +261,18 @@ class Main(QWidget):
         self.monitor.timeout.connect(self.tick)
         self.running = False
         self.shutting = False
-        self.setup_done = self.store.get("setup_done", "1" if self.store.get("hot") else "0") == "1"
         self.key_status = ""
-        self.last_check = ""
+        self.key_passed = False
         self.mic_error = ""
+        self.mic_passed = False
+        self.mic_test = None
         self.setup()
         self.setup_tray()
         self.armed = native.register(self.hot)
-        if not self.armed:
-            for key in ["F9", "F7", "F10"]:
-                if native.register(key):
-                    self.key_status = self.hot + " 被占用，已临时改用 " + key + "。请在设置中保存。"
-                    self.hot = key
-                    self.armed = True
-                    break
         self.combo.setCurrentText(self.hot)
         self.monitor.start()
         self.refresh()
-        self.switch(0 if self.setup_done and self.armed and not self.key_status else 4)
-        QTimer.singleShot(120, self.prepare)
+        self.switch(0 if self.configured and self.armed else 4)
 
     def setup(self):
         root = box(self, False, gap=0)
@@ -353,9 +328,7 @@ class Main(QWidget):
 
     def page_home(self):
         lay, head = self.page("口述")
-        self.cloud_link = btn("启用千问 Message", self.to_cloud, "link")
-        head.addWidget(self.cloud_link)
-        self.badge = label("本机模式", 12, "#277461", 600)
+        self.badge = label("", 12, "#277461", 600)
         self.badge.setStyleSheet(
             "background:#e8f3ec;color:#267056;padding:5px 12px;border-radius:13px;font-size:12px;"
         )
@@ -432,95 +405,148 @@ class Main(QWidget):
         lay.addWidget(scroll, 1)
 
     def page_diagnostics(self):
-        lay, head = self.page("使用诊断" if self.setup_done else "开始使用 Inko")
-        head.addWidget(btn("重新检查", self.recheck, "link"))
+        lay, head = self.page("使用诊断")
+        self.guide_title = head.itemAt(0).widget()
+        self.summary = label("", 14, INK, 600)
         scroll, inner = scroller()
+        self.guide_layout = inner
         lay.addWidget(scroll, 1)
+        checks = card()
+        group = box(checks, True, 18, 12)
+        inner.addWidget(checks)
+        self.run_checks = btn("开始检查", self.recheck)
+        group.addLayout(row(label("设备与连接", 16, INK, 600), None, self.summary, self.run_checks))
+        group.addWidget(label("点击检查后请说一句话，再按一次口述键。试录 1 秒，不保存、不上传。", 13, GRAY, 400, True))
+        self.check_states = {}
         self.check_labels = {}
         for title, button, action in [
-            ("麦克风", "麦克风权限", lambda: QDesktopServices.openUrl(QUrl("ms-settings:privacy-microphone"))),
-            ("识别方式", "识别设置", lambda: self.switch(3)),
+            ("麦克风", "设备设置", lambda: self.switch(3)),
+            ("百炼连接", "填写密钥", self.secret.setFocus),
             ("全局口述键", "测试按键", self.test_key),
-            ("试说一句", "去试写", lambda: self.switch(0)),
         ]:
-            panel = card()
-            line_layout = box(panel, False, 15)
-            detail = box(None, True, gap=4)
-            detail.addWidget(label(title, 15, INK, 600))
+            name = label(title, 14, INK, 600)
+            name.setFixedWidth(80)
+            line_layout = row(name)
+            state = label("待检查", 13, GRAY, 600)
+            state.setFixedWidth(60)
+            state.setAlignment(Qt.AlignCenter)
+            self.check_states[title] = state
+            line_layout.addWidget(state)
             info = label("", 13, GRAY, 400, True)
             self.check_labels[title] = info
-            detail.addWidget(info)
-            line_layout.addLayout(detail, 1)
+            line_layout.addWidget(info, 1)
             line_layout.addWidget(btn(button, action, "link"))
-            inner.addWidget(panel)
+            group.addLayout(line_layout)
         self.test_timer = QTimer(self)
         self.test_timer.setSingleShot(True)
         self.test_timer.timeout.connect(self.test_timeout)
-        self.guide_finish = btn("完成并开始使用", self.finish_setup, "primary")
+        self.mic_timer = QTimer(self)
+        self.mic_timer.setSingleShot(True)
+        self.mic_timer.timeout.connect(self.finish_mic_test)
+        self.guide_finish = btn("保存并试写", self.finish_setup, "primary")
         lay.addLayout(row(btn("更换快捷键或设备", lambda: self.switch(3), "link"), None, self.guide_finish))
 
     def recheck(self):
-        if self.session:
+        if self.session or self.mic_test:
             return
-        self.devices()
         if not self.armed:
             self.armed = native.register(self.hot)
-        if self.mode != 2 and not self.recog.model and not self.loading:
-            self.prepare()
-        self.refresh()
+        self.test_key()
+        self.reset_probe()
+        self.test_connection()
+        self.mic_passed = False
+        self.mic_error = ""
+        self.got_audio = threading.Event()
+
+        def capture(data, frames, *_):
+            if frames and any(bytes(data)):
+                self.got_audio.set()
+
+        try:
+            self.mic_test = self.input_stream(capture)
+            self.mic_test.start()
+            self.mic_timer.start(1000)
+        except Exception as exc:
+            self.mic_error = microphone_error(exc) if isinstance(exc, sd.PortAudioError) else "无法打开麦克风，请检查设备"
+            self.stop_mic_test()
+        self.update_diagnostics()
+
+    def stop_mic_test(self):
+        self.mic_timer.stop()
+        stream, self.mic_test = self.mic_test, None
+        if stream is not None:
+            stream.close(ignore_errors=True)
+
+    def finish_mic_test(self):
+        if self.mic_test is None:
+            return
+        self.mic_passed = self.got_audio.is_set() and self.mic_test.active
+        if not self.mic_passed:
+            self.mic_error = "没有收到有效音频，请检查静音开关或更换设备"
+        self.stop_mic_test()
         self.update_diagnostics()
 
     def update_diagnostics(self):
-        mic = "检测到录音设备，试写可验证收音。"
-        if self.device.count() <= 1:
-            mic = "未列出麦克风。请连接设备，允许桌面应用访问麦克风后重新检查。"
-        if self.mic_error:
-            mic = self.mic_error
-        self.check_labels["麦克风"].setText(mic)
-        if self.mode == 2:
-            engine = "已保存密钥，可在识别设置中测试连接。" if self.store.get("key") else "缺少阿里云百炼密钥，请打开识别设置。"
-        else:
-            engine = self.backend_msg + "。本机识别需要 Whisper small，也可在设置中选择千问 Message。"
-        self.check_labels["识别方式"].setText(engine)
+        self.guide_finish.setEnabled(self.mic_test is None and self.probe is None)
+        self.guide_title.setText("使用诊断" if self.configured else "开始使用 Inko")
+        busy = self.mic_test is not None or self.probe is not None or self.test_timer.isActive()
+        self.run_checks.setEnabled(not busy)
+        self.run_checks.setText("检查中…" if busy else "开始检查")
+        mic = ("待检查", self.store.get("device") or "系统默认麦克风")
+        if self.mic_test:
+            mic = ("检查中", "正在试录…")
+        elif self.mic_error:
+            mic = ("失败", self.mic_error)
+        elif self.mic_passed:
+            mic = ("通过", "已收到麦克风音频帧")
+        key = ("待检查", self.hot + " · 按一下开始，再按一下结束")
         if not self.armed:
-            key = "全局键注册失败，请关闭冲突软件或更换快捷键。"
+            key = ("失败", "注册失败，请更换快捷键")
         elif self.test_timer.isActive():
-            key = "请在 10 秒内按一下 " + self.hot + "。只检测按键，不录音。"
-        else:
-            key = self.key_status or (self.hot + " · 点测试按键，确认能收到快捷键。")
-        self.check_labels["全局口述键"].setText(key)
-        self.check_labels["试说一句"].setText(self.last_check or
-            "在口述页点「开始口述」并说一句话。云端模式会上传语音并按量计费。")
-        self.guide_finish.setText("完成并开始使用" if self.setup_ready() else "稍后设置")
-
-    def setup_ready(self):
-        engine_ready = self.store.get("key") if self.mode == 2 else self.recog.model
-        return (self.armed and not self.mic_error and self.device.count() > 1
-                and bool(engine_ready) and not self.test_timer.isActive()
-                and not self.key_status.startswith("未收到"))
+            key = ("检查中", "请在 10 秒内按一下 " + self.hot + "，仅检测按键")
+        elif self.key_status:
+            key = ("通过" if self.key_passed else "失败", self.key_status)
+        checks = {"麦克风": mic, "百炼连接": self.cloud_state, "全局口述键": key}
+        for name, (state, detail) in checks.items():
+            badge = self.check_states[name]
+            badge.setText(state)
+            color = {"通过": "#267056", "失败": RED}.get(state, GRAY)
+            bg = {"通过": "#e8f3ec", "失败": "#ffefeb"}.get(state, "#f4f4f3")
+            badge.setStyleSheet(f"color: {color};background: {bg};border-radius: 9px;padding: 3px;")
+            self.check_labels[name].setText(detail)
+        passed = sum(state == "通过" for state, _ in checks.values())
+        self.summary.setText(f"已通过 {passed} / {len(checks)} 项")
 
     def finish_setup(self):
-        if self.setup_ready():
-            self.setup_done = True
-            self.store.set("setup_done", "1")
-        self.switch(0)
+        if self.probe:
+            self.connection_info.setText("正在测试，请稍候…")
+            return
+        if self.cloud_state[0] == "失败":
+            self.secret.setFocus()
+            self.notice("请检查密钥或重新测试连接")
+            return
+        if self.save():
+            self.switch(0)
+            self.pad.setFocus()
 
     def test_key(self):
         if self.session or not self.armed:
             return
         self.key_status = ""
+        self.key_passed = False
         self.test_timer.start(10000)
         self.update_diagnostics()
 
     def test_timeout(self):
-        self.key_status = "未收到 " + self.hot + "。请检查功能键模式或更换快捷键。"
+        self.key_status = "未收到 " + self.hot + "，请重试或更换快捷键"
         self.update_diagnostics()
 
     def handle_hotkey(self):
         if not self.session and (self.test_timer.isActive() or
                                  self.stack.currentIndex() == 4 and self.isActiveWindow()):
             self.test_timer.stop()
-            self.key_status = "已收到 " + self.hot + "。如果其他应用也有响应，请更换快捷键。"
+            self.key_passed = True
+            self.key_status = "已收到 " + self.hot
             self.update_diagnostics()
             return
         self.toggle()
@@ -530,6 +556,7 @@ class Main(QWidget):
         head.addWidget(btn("保存设置", self.save, "primary"))
         scroll, inner = scroller()
         lay.addWidget(scroll)
+        self.config_layout = inner
         panel = card()
         cfg = box(panel, True, 20, 13)
         inner.addWidget(panel)
@@ -539,7 +566,7 @@ class Main(QWidget):
         cfg.addLayout(row(label("全局口述键", 15, INK, 600), None, self.combo))
         cfg.addWidget(
             label(
-                "按一下开始，再按结束。整理中再按一次可取原文，Esc 取消。与 Typeless 并用时请避开右 Alt。",
+                "按一下开始，再按一下结束。按 Esc 取消。",
                 13,
                 GRAY,
                 400,
@@ -552,19 +579,17 @@ class Main(QWidget):
             self.limit_combo.addItem(f"{seconds // 60} 分钟", seconds)
         self.limit_combo.setCurrentIndex(self.limit_combo.findData(recording_limit(self.store)))
         cfg.addLayout(row(label("单次口述时长上限", 15, INK, 600), None, self.limit_combo))
-        self.models = QComboBox()
-        self.models.addItems(MODES)
-        self.models.setCurrentIndex(self.mode)
-        cfg.addLayout(row(label("识别与润色", 15, INK, 600), None, self.models))
-        self.modelinfo = label("", 13, GRAY, 400, True)
-        cfg.addWidget(self.modelinfo)
+        self.key_card = card()
+        keys = box(self.key_card, True, 18, 10)
+        keys.addWidget(label("连接阿里云百炼", 16, INK, 600))
+        keys.addWidget(label("口述时将语音发送至百炼北京地域，由千问识别并按量计费。", 13, GRAY, 400, True))
         self.secret = line("填写阿里云百炼 API Key，留空沿用已保存的密钥")
         self.secret.setEchoMode(QLineEdit.Password)
         self.secret.setClearButtonEnabled(False)
         self.key_link = btn("去阿里云获取 API Key ↗", lambda: QDesktopServices.openUrl(QUrl(KEY_URL)), "link")
         self.key_link.setToolTip("打开阿里云百炼北京地域的 API Key 管理页")
         self.key_paste = btn("粘贴", self.paste_key, "link")
-        cfg.addLayout(row(self.secret, self.key_paste, self.key_link))
+        keys.addLayout(row(self.secret, self.key_paste, self.key_link))
         self.model_row = QWidget()
         model_layout = box(self.model_row, False)
         model_layout.addWidget(label("模型 ID", 15, INK, 600))
@@ -577,7 +602,9 @@ class Main(QWidget):
         self.model_combo.setAccessibleName("模型 ID")
         self.show_model_id()
         model_layout.addWidget(self.model_combo, 1)
-        cfg.addWidget(self.model_row)
+        self.advanced = btn("高级设置 · 模型 ID", self.toggle_model, "link")
+        self.model_row.hide()
+        keys.addWidget(self.model_row)
         self.probe = None
         self.probe_timer = QTimer(self)
         self.probe_timer.timeout.connect(self.poll_probe)
@@ -587,7 +614,8 @@ class Main(QWidget):
         self.connection_info = label("", 13, GRAY, 400, True)
         connection_layout.addWidget(self.connection_btn)
         connection_layout.addWidget(self.connection_info, 1)
-        cfg.addWidget(self.connection_row)
+        connection_layout.addWidget(self.advanced)
+        keys.addWidget(self.connection_row)
         self.polish_toggle = QCheckBox("千问原生润色（去掉语气词、重复和口误）")
         self.words_toggle = QCheckBox("动态热词 · 按近期使用和手动纠正选词，每次最多 30 条")
         self.context_toggle = QCheckBox("参考最近写入的窗口，仅发送匹配的词典词条")
@@ -605,7 +633,6 @@ class Main(QWidget):
         self.secret.textChanged.connect(self.reset_probe)
         self.model_combo.currentTextChanged.connect(self.reset_probe)
         self.polish_toggle.toggled.connect(self.reset_probe)
-        self.models.currentIndexChanged.connect(self.describe)
         self.describe()
         self.device = QComboBox()
         self.device.setMinimumWidth(260)
@@ -657,10 +684,8 @@ class Main(QWidget):
             pass
         self.device.setCurrentIndex(max(0, self.device.findText(self.store.get("device"))))
 
-    def to_cloud(self):
-        self.switch(3)
-        self.models.setCurrentIndex(2)
-        self.secret.setFocus()
+    def toggle_model(self):
+        self.model_row.setVisible(self.model_row.isHidden())
 
     def show_model_id(self):
         self.model_combo.clear()
@@ -675,13 +700,18 @@ class Main(QWidget):
             self.probe.cancel()
             self.probe = None
         self.connection_btn.setText("测试连接")
-        self.connection_info.setText("只测试识别连接，不录音。")
+        self.connection_info.setText("只测试连接，不上传语音。")
+        self.cloud_state = ("待检查", "尚未测试连接")
+        if hasattr(self, "check_states"):
+            self.update_diagnostics()
         self.connection_info.setStyleSheet(f"color: {GRAY};")
 
     def show_connection(self, message, ok=False):
         self.reset_probe()
         self.connection_info.setStyleSheet("color: #277461;" if ok else f"color: {RED};")
         self.connection_info.setText(message)
+        self.cloud_state = ("通过" if ok else "失败", message)
+        self.update_diagnostics()
 
     def paste_key(self):
         value = QApplication.clipboard().text().strip()
@@ -705,7 +735,7 @@ class Main(QWidget):
         draft = self.secret.text()
         key = draft.strip() if draft else self.store.get("key")
         if not key or not valid_key(key):
-            self.show_connection("请先填写有效的阿里云百炼 API Key")
+            self.show_connection("请填写有效的百炼密钥（API Key）")
             return
         self.reset_probe()
         self.probe = CloudStream(key, polish=self.polish_toggle.isChecked(), model=model, probe_only=True)
@@ -713,6 +743,8 @@ class Main(QWidget):
         self.connection_btn.setText("取消测试")
         self.connection_info.setText("正在连接阿里云百炼…")
         self.probe_timer.start(100)
+        self.cloud_state = ("检查中", "正在连接…")
+        self.update_diagnostics()
 
     def poll_probe(self):
         client = self.probe
@@ -721,7 +753,7 @@ class Main(QWidget):
         if client.done.is_set():
             self.probe = None
             if client.ok:
-                changed = self.secret.text() or self.model_combo.currentText().strip() != self.model_id or self.mode != 2
+                changed = self.secret.text() or self.model_combo.currentText().strip() != self.model_id or not self.configured
                 self.show_connection("连接成功。请保存设置。" if changed else "连接成功，当前模型已接受请求。", True)
             else:
                 self.show_connection(client.error)
@@ -730,22 +762,6 @@ class Main(QWidget):
 
     def describe(self):
         self.reset_probe()
-        idx = self.models.currentIndex()
-        self.modelinfo.setText(
-            [
-                "Whisper small + 本机 Qwen3 8B。首次加载较慢，预热后更快，空闲 20 分钟释放润色模型。仅使用本机回环地址。",
-                "Whisper small + 词典与标点规则。适合需要节省显存时使用，不做语义改写。",
-                "阿里云百炼 · 北京地域 · 按量计费。录音时实时发送语音，失败回退本机 CPU。原生润色与识别同时完成，等待时再按口述键会切至本机取原文。可直接输入兼容 Message 语音识别接口的模型 ID。",
-            ][idx]
-        )
-        self.secret.setVisible(idx == 2)
-        self.key_link.setVisible(idx == 2)
-        self.key_paste.setVisible(idx == 2)
-        self.connection_row.setVisible(idx == 2)
-        self.model_row.setVisible(idx == 2)
-        self.polish_toggle.setVisible(idx == 2)
-        self.words_toggle.setVisible(idx == 2)
-        self.context_toggle.setVisible(idx == 2)
         self.context_toggle.setEnabled(self.words_toggle.isChecked())
         self.secret.setPlaceholderText(
             "已保存密钥，留空沿用。输入新密钥可替换。"
@@ -757,39 +773,45 @@ class Main(QWidget):
         if self.session:
             self.statuscfg.setText("请先结束口述。")
             return
-        mode = self.models.currentIndex()
         model_id = normalized_model(self.model_combo.currentText())
-        if mode == 2 and not model_id:
+        if not model_id:
             self.statuscfg.setText("请填写模型 ID，不能填密钥、网址或空格。")
             self.model_combo.setFocus()
-            self.notice(self.statuscfg.text())
+            self.show_connection(self.statuscfg.text())
             return
         key = self.secret.text().strip()
         hot = self.combo.currentText()
-        if mode == 2 and not (key or self.store.get("key")):
+        if not (key or valid_key(self.store.get("key"))):
             self.statuscfg.setText("请先填写阿里云百炼密钥。")
             self.secret.setFocus()
-            self.notice(self.statuscfg.text())
+            self.show_connection(self.statuscfg.text())
             return
-        if mode == 2 and self.secret.text() and not valid_key(key):
+        if self.secret.text() and not valid_key(key):
             self.statuscfg.setText("请检查密钥格式，以 sk- 开头。")
             self.secret.setFocus()
-            self.notice(self.statuscfg.text())
+            self.show_connection(self.statuscfg.text())
             return
         if hot != self.hot or not self.armed:
             native.unregister()
             if not native.register(hot):
                 self.armed = native.register(self.hot)
                 self.statuscfg.setText("这个键已被占用，请换一个。")
+                self.notice(self.statuscfg.text())
                 return
             self.armed = True
+            self.key_passed = False
+            self.key_status = ""
+            self.previous = False
             self.hot = hot
-        if mode == 2 and key:
+        if key:
             self.store.set("key", key)
-        if mode == 2:
-            self.store.set("message_model_id", model_id)
-            self.model_id = model_id
-            self.show_model_id()
+        connected = self.cloud_state[0] == "通过"
+        self.configured = True
+        with self.store.db:
+            self.store.db.execute("DELETE FROM settings WHERE k='mode'")
+        self.store.set("message_model_id", model_id)
+        self.model_id = model_id
+        self.show_model_id()
         self.secret.clear()
         for toggle, k in [
             (self.polish_toggle, "polish"),
@@ -805,31 +827,30 @@ class Main(QWidget):
             self.watcher.cancel()
             self.suggestion.hide()
             self.pending_words.clear()
-        self.key_status = ""
-        self.last_check = ""
-        self.mode = mode
+        if self.store.get("device", "系统默认麦克风") != self.device.currentText():
+            self.mic_error = ""
+            self.mic_passed = False
         self.store.set("device", self.device.currentText())
         self.store.set("hot", self.hot)
         self.store.set("recording_limit_seconds", str(self.limit_combo.currentData()))
-        self.store.set("mode", str(mode))
-        if mode != 0 and not self.loading:
-            self.writer.close()
-            self.writer = LocalWriter()
-            self.llm_ready = False
         self.statuscfg.setText("已保存。当前口述键为 " + self.hot)
         self.describe()
+        if connected:
+            self.show_connection("连接成功，当前模型已接受请求。", True)
         self.notice("设置已保存 · " + self.hot + " 口述")
-        self.prepare()
         self.refresh()
+        return True
 
     def forget(self):
-        if self.session or self.mode == 2:
-            self.statuscfg.setText("请先切换到本机模式并保存。")
+        if self.session:
+            self.statuscfg.setText("请先结束口述。")
             return
         self.store.set("key", "")
+        self.configured = False
         self.secret.clear()
         self.describe()
-        self.statuscfg.setText("已清除本机保存的密钥。")
+        self.refresh()
+        self.switch(4)
 
     def setup_tray(self):
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
@@ -850,15 +871,24 @@ class Main(QWidget):
             self.tray.show()
 
     def switch(self, i):
-        if i != 3:
-            self.reset_probe()
-        if i == 4:
-            if self.session:
-                self.feedback.setText("请先结束口述再进行诊断。")
-                return
-            self.update_diagnostics()
-        else:
+        if i == 4 and self.session:
+            self.feedback.setText("请先结束口述再进行诊断。")
+            return
+        if i != 4:
             self.test_timer.stop()
+            self.stop_mic_test()
+        if i not in (3, 4):
+            if self.probe:
+                self.reset_probe()
+        else:
+            self.advanced.setVisible(i == 3)
+            if i == 4:
+                self.model_row.hide()
+            target = self.guide_layout if i == 4 else self.config_layout
+            if target.indexOf(self.key_card) < 0:
+                target.insertWidget(0, self.key_card)
+                self.key_card.show()
+            self.update_diagnostics()
         self.stack.setCurrentIndex(i)
         for j, b in enumerate(self.nav):
             b.setChecked(j == i)
@@ -868,6 +898,8 @@ class Main(QWidget):
             self.words()
 
     def reveal(self, i=0):
+        if not self.configured and i == 0:
+            i = 4
         self.showNormal()
         self.activateWindow()
         self.raise_()
@@ -951,7 +983,7 @@ class Main(QWidget):
             lay.addWidget(original)
             lay.addWidget(
                 label(
-                    f"音频 {secs:.1f}s     识别 {a:.2f}s     整理 {b:.2f}s     总计 {total:.2f}s",
+                    f"音频 {secs:.1f}s     识别 {a:.2f}s     总计 {total:.2f}s",
                     12,
                     "#518271",
                 )
@@ -1053,7 +1085,7 @@ class Main(QWidget):
         clear(self.wordlist)
         q = self.wordsearch.text().lower()
         entries = self.store.words()
-        enable = self.mode == 2 and self.store.get("use_words", "1") == "1"
+        enable = self.store.get("use_words", "1") == "1"
         mode = f"每次发送 ≤ {MAX_TERMS} 条" if enable else "不发送热词"
         self.word_count.setText(f"共 {len(entries)} 条  ·  {mode}")
         for term in self.pending_words:
@@ -1168,44 +1200,21 @@ class Main(QWidget):
         self.record.setIcon(icon("mic", "white"))
         self.demo.setText("  试跑 15 秒样本")
         self.demo.setIcon(icon("play"))
-        self.cloud_link.setVisible(self.mode != 2)
-        cloud = "千问 3.1 Message" if self.model_id == MODEL else "千问 Message"
-        self.badge.setText("●  " + ["本机 AI", "本机基础", cloud][self.mode])
-        self.badge.setToolTip(self.model_id if self.mode == 2 else "")
-        self.backend.setText("●  " + (self.backend_msg if self.mode != 2 else "云端模式已开启"))
+        self.record.setEnabled(True)
+        self.badge.setVisible(self.configured)
+        self.badge.setText("千问 3.1 Message" if self.model_id == MODEL else "千问 Message")
+        self.badge.setToolTip(self.model_id)
+        self.backend.setText("已配置百炼" if self.configured else "等待配置")
+        if not self.configured:
+            self.big.setText("连接百炼，开始口述")
+            self.sub.setText("先填写阿里云百炼 API Key。")
+            self.record.setText("  去设置")
+            self.demo.setEnabled(False)
+        else:
+            self.demo.setEnabled(True)
         if not self.armed:
             self.feedback.setText("全局键被占用，请在设置里更换，或直接点击开始口述。")
         self.latest_record()
-
-    def prepare(self):
-        if self.loading or self.mode == 2:
-            return
-        mode = self.mode
-        self.loading = True
-        self.backend_msg = "加载识别模型…"
-        self.backend.setText("●  " + self.backend_msg)
-
-        def worker():
-            try:
-                self.recog.load()
-                self.worker_result.emit(
-                    None,
-                    "ready",
-                    "识别就绪 · 加载润色" if mode == 0 else "本机识别就绪",
-                )
-                if mode == 0:
-                    self.writer.chat("检查一下这个项目。", [])
-                    self.worker_result.emit(None, "ready", "本机 AI 就绪")
-            except Exception:
-                self.worker_result.emit(
-                    None,
-                    "ready",
-                    "润色不可用 · 基础模式" if self.recog.model else "本机模型未就绪",
-                )
-            finally:
-                self.worker_result.emit(None, "loaded", mode)
-
-        spawn(worker)
 
     def notice(self, text, ms=2650):
         if not self.session:
@@ -1234,24 +1243,24 @@ class Main(QWidget):
         self.lastpress = now
         s = self.session
         if s:
-            if s.opening or s.delivering:
-                return
-            if s.stop:
-                s.skip.set()
-                if s.cloud and not s.raw:
-                    s.cloud.cancel()
-                    self.bar.busy()
-                    return
-                if s.raw:
-                    self.complete(s, s.raw, "已跳过润色")
-                else:
-                    self.bar.busy()
-            else:
+            if not s.stop and not s.delivering:
                 self.finish(s, now)
             return
         self.begin("external")
 
+    def input_stream(self, callback):
+        idx = self.device.findText(self.store.get("device"))
+        device = self.device.itemData(idx) if idx >= 0 else None
+        return sd.RawInputStream(device=device, samplerate=16000, blocksize=1280,
+                                 channels=1, dtype="int16", callback=callback)
+
     def begin(self, kind, fixture=None):
+        if not self.configured:
+            self.reveal(4)
+            self.secret.setFocus()
+            return
+        if self.mic_test:
+            return
         term, removed = self.watcher.finish()
         if term:
             self.on_correction(self.watcher.generation, term, removed)
@@ -1273,34 +1282,23 @@ class Main(QWidget):
             s.chunks.append(pcm)
             if kind == "sample":
                 s.source += " · 样本"
-            if s.mode == 2:
-                s.cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
-                for i in range(0, len(pcm), 3200):
-                    s.cloud.audio.put(pcm[i : i + 3200])
+            s.cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
+            for i in range(0, len(pcm), 3200):
+                s.cloud.audio.put(pcm[i : i + 3200])
             self.finish(s, time.perf_counter())
             return
-        idx = self.device.findText(self.store.get("device"))
-        device = self.device.itemData(idx) if idx >= 0 else None
         stage = "麦克风"
         try:
-            s.stream = sd.RawInputStream(
-                device=device,
-                samplerate=16000,
-                blocksize=1280,
-                channels=1,
-                dtype="int16",
-                callback=s.audio,
-            )
+            s.stream = self.input_stream(s.audio)
             s.started = time.perf_counter()
             s.stream.start()
             self.mic_error = ""
             stage = "识别服务"
-            if s.mode == 2:
-                cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
-                with s.audio_lock:
-                    for block in s.chunks:
-                        cloud.audio.put(block)
-                    s.cloud = cloud
+            cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
+            with s.audio_lock:
+                for block in s.chunks:
+                    cloud.audio.put(block)
+                s.cloud = cloud
             stage = "录音浮窗"
             self.bar.listen(0)
         except Exception as exc:
@@ -1332,6 +1330,9 @@ class Main(QWidget):
             ):
                 s.changed = True
             return
+        if s.cloud and s.cloud.done.is_set() and not s.cloud.ok:
+            self.fail(s, s.cloud.error)
+            return
         elapsed = now - s.started
         if s.stream is not None and not s.stream.active:
             self.fail(s, "麦克风已断开，请重新选择设备")
@@ -1350,100 +1351,44 @@ class Main(QWidget):
             s.target = native.focus()
             s.changed = False
         s.close()
-        self.record.setText("  跳过润色")
+        self.record.setText("  正在识别…")
+        self.record.setEnabled(False)
         self.record.setIcon(QIcon())
         self.big.setText("正在识别…")
-        self.sub.setText("再按 " + self.hot + " 获取原文，按 Esc 取消。")
+        self.sub.setText("按 Esc 取消。")
         self.bar.busy()
-        if s.cloud:
-            self.record.setText("  本机取原文")
-            self.sub.setText("按 " + self.hot + " 改用本机识别原文，按 Esc 取消。")
         spawn(self.process, s)
 
     def process(self, s):
         pcm = b"".join(s.chunks)
         s.size = len(pcm) / 32000
+        if s.cloud.done.is_set() and not s.cloud.ok:
+            self.worker_result.emit(s, "error", s.cloud.error)
+            return
         if not voiced(pcm):
             self.worker_result.emit(s, "error", "没有听清声音，请重新口述")
             return
         try:
-            raw = ""
-            if s.cloud:
-                try:
-                    raw = s.cloud.finish()
-                except Exception:
-                    pass
-                if s.skip.is_set():
-                    raw = ""
-                if not raw:
-                    s.note = "已切换本机" if s.skip.is_set() else s.cloud.error + "，已转本机"
-                    s.source = "本机回退"
-            if s.aborted.is_set():
-                return
-            if not raw:
-                hints = s.words if s.mode != 2 or (s.use_words and not s.skip.is_set()) else []
-                raw = (self.backup if s.mode == 2 else self.recog).recognize(pcm, hints)
-            if s.aborted.is_set():
-                return
-            if not raw or not raw.strip():
-                self.worker_result.emit(s, "error", "未能识别，请重新口述")
-                return
-            s.asr = time.perf_counter() - s.stop
-            s.raw = raw
-            if suspicious(raw, s.size):
-                self.worker_result.emit(s, "done", (raw, "异常重复或长度，请核对"))
-                return
-            if s.mode == 2:
-                self.worker_result.emit(s, "done", (raw, ""))
-                return
-            self.worker_result.emit(s, "raw", None)
-            if s.aborted.is_set() or s.skip.is_set():
-                return
-            src = tidy(raw, s.words)
-            note = ""
-            if s.mode == 1:
-                out = src
-            elif len(src) > 1800:
-                out = src
-                note = "长文已做基础整理"
-            else:
-                try:
-                    answer = self.writer.chat(src, s.words)
-                    out, note = checked(src, answer)
-                except Exception:
-                    out = src
-                    note = "AI 不可用，已做基础整理"
-            if not s.aborted.is_set():
-                self.worker_result.emit(s, "done", (out, note))
+            raw = s.cloud.finish()
         except Exception:
-            self.worker_result.emit(s, "error", "识别失败，请检查模型与可用显存")
+            self.worker_result.emit(s, "error", s.cloud.error)
+            return
+        if s.aborted.is_set():
+            return
+        if not raw or not raw.strip():
+            self.worker_result.emit(s, "error", "未能识别，请重新口述")
+            return
+        s.asr = time.perf_counter() - s.stop
+        s.raw = raw
+        note = "异常重复或长度，请核对" if suspicious(raw, s.size) else ""
+        self.worker_result.emit(s, "done", (raw, note))
 
     def receive(self, s, stage, value):
-        if self.shutting:
+        if self.shutting or self.session is not s:
             return
-        if s is None:
-            if stage == "ready":
-                self.backend_msg = value
-                self.update_diagnostics()
-                if self.mode != 2:
-                    self.backend.setText("●  " + value)
-            elif stage == "loaded":
-                self.loading = False
-                if self.mode != value:
-                    if self.mode != 0:
-                        self.writer.close()
-                        self.writer = LocalWriter()
-                    self.prepare()
-            return
-        if self.session is not s:
-            return
-        if stage == "raw":
-            if s.skip.is_set():
-                self.complete(s, s.raw, "已跳过润色")
-                return
-            self.bar.busy()
-            self.big.setText("正在整理…")
-        elif stage == "done":
+        if stage == "done":
+            if s.kind != "sample":
+                self.mic_passed = True
             self.complete(s, *value)
         elif stage == "error":
             self.fail(s, value)
@@ -1529,12 +1474,12 @@ class Main(QWidget):
         total = time.perf_counter() - s.stop
         if ok and s.kind != "sample":
             self.hints.remember(text, s.target)
-            if s.target and s.context and s.use_words and s.mode == 2:
+            if s.target and s.context and s.use_words:
                 self.hints.capture_recent(s.target)
             if s.kind == "external" and self.store.get("learn_edits", "1") == "1":
                 self.watcher.start(s.target, text, self.hints.rank.lex)
         hint_detail = ""
-        if s.mode == 2 and s.source.startswith("千问") and s.cloud and isinstance(s.cloud.params, dict):
+        if s.cloud and isinstance(s.cloud.params, dict):
             count = len(s.cloud.params.get("vocabulary", {}))
             tokens = s.cloud.usage.get("input_tokens")
             hint_detail = f"热词 {count} 条" + (f" · 输入 {tokens} token" if tokens is not None else "")
@@ -1546,7 +1491,6 @@ class Main(QWidget):
             filter(
                 None,
                 [
-                    s.note,
                     note,
                     "音频有丢帧" if s.overflow else "",
                     delivery if not ok else "",
@@ -1565,22 +1509,13 @@ class Main(QWidget):
             details,
         )
         self.feedback.setText(
-            f"{s.source}    识别 {s.asr:.2f} 秒    整理 {max(0, before - s.stop - s.asr):.2f} 秒    共 {total:.2f} 秒   "
+            f"{s.source}    识别 {s.asr:.2f} 秒    共 {total:.2f} 秒   "
             + details
         )
-        if s.source == "本机回退":
-            self.last_check = s.note
-        elif ok and s.kind != "sample":
-            self.last_check = "已成功识别。"
-            if self.armed and not self.setup_done:
-                self.store.set("setup_done", "1")
-                self.setup_done = True
         self.reset()
         if self.stack.currentIndex() == 1:
             self.records()
-        if ok and s.source == "本机回退" and not s.skip.is_set():
-            self.notice("已转本机", 1600)
-        elif ok:
+        if ok:
             self.bar.show_state("done")
         else:
             self.notice(
@@ -1603,9 +1538,11 @@ class Main(QWidget):
         if reason != "已取消":
             if "麦克风" in reason:
                 self.mic_error = reason
-                self.last_check = ""
-            else:
-                self.last_check = reason
+                self.mic_passed = False
+            elif s.cloud and reason == s.cloud.error:
+                self.cloud_state = ("失败", reason)
+                self.connection_info.setText(reason)
+                self.connection_info.setStyleSheet(f"color: {RED};")
             reason += " · 打开「使用诊断」检查"
         self.feedback.setText(reason)
         if reason == "已取消":
@@ -1618,11 +1555,12 @@ class Main(QWidget):
             self.fail(self.session, "已取消")
 
     def closeEvent(self, e):
-        self.reset_probe()
-        self.test_timer.stop()
         if self.shutting:
             e.accept()
             return
+        self.reset_probe()
+        self.test_timer.stop()
+        self.stop_mic_test()
         if self.tray.isSystemTrayAvailable():
             e.ignore()
             self.hide()
@@ -1632,6 +1570,8 @@ class Main(QWidget):
 
     def quit(self):
         self.reset_probe()
+        self.stop_mic_test()
+        self.test_timer.stop()
         self.shutting = True
         self.watcher.cancel()
         self.suggestion.hide()
@@ -1640,7 +1580,6 @@ class Main(QWidget):
         native.escape(False)
         if self.session:
             self.session.cancel()
-        self.writer.close()
         self.tray.hide()
         self.bar.hide()
         QApplication.instance().removeNativeEventFilter(self.events)
@@ -1669,7 +1608,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.6.3")
+    app.setApplicationVersion("0.7.0")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)

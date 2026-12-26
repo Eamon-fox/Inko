@@ -1,147 +1,150 @@
-"""Interactive regression. Writes only to an isolated EDIT box and temp database."""
+"""First launch, key setup, diagnostics, trial, restart and upgrades. No network or user data."""
+import os
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
 
-from app import *
-import tempfile
-from ctypes import windll, create_unicode_buffer
-from PySide6.QtTest import QTest
-import win32clipboard
-
-
-def wait_for(fn, secs=5):
-    start = time.perf_counter()
-    while not fn():
-        QApplication.processEvents()
-        time.sleep(0.01)
-        if time.perf_counter() - start > secs:
-            raise AssertionError("timeout " + str(fn))
+import app
+from test_message import Socket
 
 
-def rig():
-    app = QApplication([])
-    app.setStyle("Fusion")
-    app.setStyleSheet(CSS)
-    app.setQuitOnLastWindowClosed(False)
-    with tempfile.TemporaryDirectory() as path:
-        win = Main(Path(path), test=True)
-        win.prepare()
-        dest = win32gui.CreateWindowEx(8, "EDIT", "", 0x10CF0080, 200, 150, 1040, 200, 0, 0, 0, None)
+class FirstRun(unittest.TestCase):
+    def setUp(self):
+        self.qt = app.QApplication.instance() or app.QApplication([])
+        self.qt.setStyle("Fusion")
+        self.qt.setStyleSheet(app.CSS)
+        self.qt.setQuitOnLastWindowClosed(False)
+        ctx = ExitStack()
+        self.addCleanup(ctx.close)
+        self.folder = Path(ctx.enter_context(TemporaryDirectory()))
+        for name in ("register", "unregister", "escape"):
+            ctx.enter_context(patch.object(app.native, name, return_value=True))
+        ctx.enter_context(patch.object(app.sd, "query_devices", return_value=[]))
+        self.mic = ctx.enter_context(patch.object(app.sd, "RawInputStream"))
+        self.socket = ctx.enter_context(patch("message_asr.websocket.create_connection"))
+        self.key = "sk-" + "x" * 24
+
+    def launch(self):
+        win = app.Main(self.folder, test=True)
+        win.monitor.stop()
+        win.show()
+        self.qt.processEvents()
+        return win
+
+    def close(self, win):
+        win.quit()
+        win.close()
+        win.store.db.close()
+
+    def wait(self, condition):
+        end = time.monotonic() + 4
+        while not condition() and time.monotonic() < end:
+            self.qt.processEvents()
+            time.sleep(0.01)
+        self.assertTrue(condition())
+
+    def test_new_user(self):
+        w = self.launch()
         try:
-            assert win.armed and win.hot == "F8"
-            win32gui.ShowWindow(dest, 5)
-            wait_for(lambda: not win.loading, 190)
-            try:
-                win32gui.SetForegroundWindow(dest)
-            except win32gui.error:
-                pass
-            if (
-                native.user.GetForegroundWindow() != dest
-                and win32gui.WindowFromPoint((620, 290)) == dest
-            ):
-                oldpos = win32api.GetCursorPos()
-                win32api.SetCursorPos((620, 290))
-                win32api.mouse_event(2, 0, 0, 0, 0)
-                win32api.mouse_event(4, 0, 0, 0, 0)
-                QTest.qWait(100)
-                win32api.SetCursorPos(oldpos)
-            assert native.user.GetForegroundWindow() == dest
-            win32gui.SetFocus(dest)
-            print("Native test target", dest, native.focus())
-            assert native.focus()[0] == dest
-            wait_for(lambda: not win.loading, 190)
-            print(win.backend_msg)
-            assert win.backend_msg == "本机 AI 就绪"
-            original = sd.RawInputStream
-
-            class Sample:
-                active = True
-
-                def __init__(self, **kw):
-                    self.cb = kw["callback"]
-
-                def start(self):
-                    with wave.open("samples/1.wav") as f:
-                        data = f.readframes(f.getnframes())
-                    self.cb(data, len(data) // 2, None, sd.CallbackFlags())
-
-                def close(self):
-                    pass
-
-                def abort(self):
-                    pass
-
-            sd.RawInputStream = Sample
-
-            def press(key=0x77):
-                assert native.user.GetForegroundWindow() == dest and win.armed
-                win32api.keybd_event(key, 0, 0, 0)
-                win32api.keybd_event(key, 0, 2, 0)
-                QTest.qWait(60)
-
-            clip = windll.user32.GetClipboardSequenceNumber()
-            press()
-            print("Key check", win.lastpress, win.session, win.feedback.text())
-            wait_for(lambda: win.session is not None, 1)
-            assert not win.session.stop
-            QTest.qWait(250)
-            win.bar.grab().save("ui-bar.png")
-            t = time.perf_counter()
-            press()
-            wait_for(lambda: win.session is None, 20)
-            wait_for(lambda: len(win32gui.GetWindowText(dest)) >= 8)
-            QTest.qWait(45)
-            out = win32gui.GetWindowText(dest)
-            print("End to input", time.perf_counter() - t, out)
-            assert all(k in out for k in ("config.yaml", "timeout", "60", "别改")) and "30" not in out
-            assert windll.user32.GetClipboardSequenceNumber() == clip
-            assert len(win.store.history()) == 1
-            win.switch(1)
-            win.grab().scaledToWidth(960, Qt.SmoothTransformation).save("ui1.png")
-            win.switch(0)
-            press()
-            QTest.qWait(250)
-            press(27)
-            assert win.session is None and len(win.store.history()) == 1
-            print("cancel passed")
-            win32gui.SetWindowText(dest, "")
-            QTest.qWait(230)
-            press()
-            QTest.qWait(250)
-            press()
-            QTest.qWait(169)
-            press()
-            wait_for(lambda: win.session is None)
-            assert len(win.store.history()) == 2 and "已跳过润色" in win.store.history()[0][-1]
-            assert win32gui.GetWindowText(dest) == win.store.history()[0][2]
-            print("skip passed")
-            QTest.qWait(250)
-            press()
-            QTest.qWait(250)
-            press()
-            alt = win32gui.CreateWindowEx(8, "EDIT", "", 0x10CF0080, 210, 160, 850, 180, 0, 0, 0, None)
-            try:
-                win32gui.SetForegroundWindow(alt)
-                win32gui.SetFocus(alt)
-                wait_for(lambda: win.session is None)
-                assert not win32gui.GetWindowText(alt) and "未写入" in win.store.history()[0][-1]
-                print("target change passed")
-            finally:
-                win32gui.DestroyWindow(alt)
-            assert len(win.store.history("timeout")) == 3
-            win.store.correct(1, "测试词")
-            assert win.store.history("测试词")[0][3] == "测试词"
-            win.store.delete(1)
-            assert len(win.store.history()) == 2
-            win.store.word("别名", "别明")
-            assert tidy("别明", win.store.words()) == "别明"
-            win.store.remove("别名")
-            assert tidy("别明", win.store.words()) == "别明"
-            print("history and dictionary passed")
-            sd.RawInputStream = original
+            self.assertEqual(w.stack.currentIndex(), 4)
+            self.assertEqual(w.hot, "右 Alt")
+            self.assertTrue(w.secret.isVisible())
+            self.assertTrue(w.model_row.isHidden())
+            self.assertIn("0 / 3", w.summary.text())
+            w.guide_finish.click()
+            w.switch(0)
+            w.record.click()
+            self.assertEqual(w.stack.currentIndex(), 4)
+            self.mic.assert_not_called()
+            self.socket.assert_not_called()
+            w.secret.setText(self.key)
+            self.socket.return_value = denied = Socket("denied")
+            w.connection_btn.click()
+            self.wait(lambda: not w.probe)
+            self.assertEqual(w.check_states["百炼连接"].text(), "失败")
+            self.assertFalse(denied.audio)
+            w.guide_finish.click()
+            self.assertFalse(w.configured)
+            self.assertFalse(w.store.get("key"))
+            self.socket.return_value = probe = Socket()
+            w.run_checks.click()
+            self.assertTrue(w.test_timer.isActive())
+            w.handle_hotkey()
+            self.mic.call_args.kwargs["callback"](b"\x01" * 2560, 1280, None, None)
+            self.wait(lambda: not w.probe and not w.mic_test)
+            self.assertIn("3 / 3", w.summary.text())
+            self.assertFalse(probe.audio)
+            self.assertIsNone(w.session)
+            w.guide_finish.click()
+            self.assertEqual(w.stack.currentIndex(), 0)
+            self.assertEqual(w.store.get("key"), self.key)
+            self.socket.return_value = trial = Socket()
+            w.demo.click()
+            self.wait(lambda: not w.session)
+            self.assertTrue(trial.audio)
+            self.assertEqual(w.pad.toPlainText(), "  你好\n\n迪普西克  ")
+            self.assertEqual(len(w.store.history()), 1)
+            w.switch(4)
+            self.assertIn("3 / 3", w.summary.text())
+            w.switch(1)
+            w.switch(2)
+            w.switch(3)
+            self.assertTrue(w.secret.isVisible())
+            self.assertFalse(w.secret.text())
+            self.assertNotIn(self.key, w.secret.placeholderText())
+            w.combo.setCurrentText("右 Ctrl")
+            w.save()
         finally:
-            win32gui.DestroyWindow(dest)
-            win.quit()
-            win.store.db.close()
+            self.close(w)
+        w = self.launch()
+        try:
+            self.assertEqual(w.stack.currentIndex(), 0)
+            self.assertEqual(w.hot, "右 Ctrl")
+            self.assertEqual(len(w.store.history()), 1)
+            w.forget()
+            self.assertFalse(w.configured)
+            self.assertEqual(w.stack.currentIndex(), 4)
+            self.assertFalse(w.store.get("key"))
+        finally:
+            self.close(w)
 
+    def test_muted_microphone_and_missing_key(self):
+        w = self.launch()
+        try:
+            w.run_checks.click()
+            self.mic.call_args.kwargs["callback"](bytes(2560), 1280, None, None)
+            w.finish_mic_test()
+            w.test_timer.stop()
+            w.test_timeout()
+            self.assertIn("0 / 3", w.summary.text())
+            self.assertTrue(all(b.text() == "失败" for b in w.check_states.values()))
+            self.assertIn("静音", w.check_labels["麦克风"].text())
+            self.assertIn("密钥", w.check_labels["百炼连接"].text())
+            self.assertIn("右 Alt", w.check_labels["全局口述键"].text())
+            self.socket.assert_not_called()
+        finally:
+            self.close(w)
 
-if __name__ == "__main__":
-    rig()
+    def test_upgrade_requires_consent(self):
+        store = app.Store(self.folder)
+        store.set("mode", "0")
+        store.set("key", self.key)
+        store.set("hot", "F8")
+        store.db.close()
+        w = self.launch()
+        try:
+            self.assertFalse(w.configured)
+            w.switch(0)
+            w.begin("external")
+            self.socket.assert_not_called()
+            self.mic.assert_not_called()
+            self.assertEqual(w.hot, "F8")
+            w.guide_finish.click()
+            self.assertTrue(w.configured)
+            self.assertFalse(w.store.get("mode"))
+        finally:
+            self.close(w)

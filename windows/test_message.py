@@ -187,15 +187,12 @@ class MessageTests(unittest.TestCase):
             qt.setStyleSheet(app.CSS)
             with (
                 tempfile.TemporaryDirectory() as tmp,
-                patch.object(app.Main, "prepare", lambda self: None),
                 patch.object(app.native, "register", return_value=True),
                 patch.object(app.native, "escape"),
                 patch.object(app.native, "unregister"),
                 patch.object(app.sd, "query_devices", return_value=[]),
                 patch.object(app.FloatBar, "message", lambda *args: None),
                 patch.object(app, "CloudStream") as cloud,
-                patch.object(app.Whisper, "recognize", return_value="本机原文") as cpu,
-                patch.object(app.LocalWriter, "chat") as llm,
             ):
                 win = app.Main(Path(tmp), test=True)
                 try:
@@ -215,15 +212,15 @@ class MessageTests(unittest.TestCase):
                     self.assertFalse(any(bar.levels))
                     bar.hide()
                     self.assertFalse(bar.frames.isActive())
-                    win.to_cloud()
+                    win.switch(3)
                     qt.processEvents()
                     if os.getenv("VOICEINK_PREVIEW"):
                         win.grab().save("cloud-settings.png")
                     win.save()
-                    self.assertNotEqual(win.mode, 2)
+                    self.assertFalse(win.configured)
                     win.secret.setText("sk-" + "x" * 20)
                     win.save()
-                    self.assertEqual(win.mode, 2)
+                    self.assertTrue(win.configured)
                     self.assertFalse(win.secret.text())
                     win.switch(0)
 
@@ -255,7 +252,6 @@ class MessageTests(unittest.TestCase):
                     self.assertEqual(row[2], stream.finish.return_value)
                     self.assertEqual(row[3], stream.finish.return_value)
                     self.assertEqual(win.pad.toPlainText(), row[3])
-                    cpu.assert_not_called()
                     self.assertEqual(cloud.call_args.args[1](), {"DeepSeek": 4})
                     stream.finish.return_value = "iPhone " * 55
                     self.assertIn("未写入", run()[-1])
@@ -266,22 +262,22 @@ class MessageTests(unittest.TestCase):
                     self.assertEqual(win.pad.toPlainText(), stream.finish.return_value)
                     stream.finish.side_effect = RuntimeError()
                     stream.error = "连接失败"
-                    self.assertEqual(run()[3], "本机原文")
-                    cpu.assert_called_once()
+                    count = len(win.store.history())
+                    run()
+                    self.assertIn("连接失败", win.feedback.text())
+                    self.assertEqual(len(win.store.history()), count)
                     release = threading.Event()
                     stream.cancel.side_effect = release.set
                     stream.finish.side_effect = lambda: "迟到的成稿" if release.wait(2) else ""
-                    skipped = run(win.toggle)
-                    self.assertEqual(skipped[3], "本机原文")
-                    self.assertIn("已切换本机", skipped[-1])
-                    release.clear()
-                    count = len(win.store.history())
-                    run(win.cancel)
+
+                    def cancel_after_extra_press():
+                        win.toggle()
+                        self.assertIsNotNone(win.session)
+                        win.cancel()
+
+                    run(cancel_after_extra_press)
                     qt.processEvents()
                     self.assertEqual(len(win.store.history()), count)
-                    llm.assert_not_called()
-                    win.models.setCurrentIndex(1)
-                    win.save()
                     win.forget()
                     self.assertEqual(win.store.get("key"), "")
                 finally:

@@ -14,7 +14,7 @@ try {
         if ($VendorSource) {
             # Only the three dependency packages. Never copy the app data directory.
             New-Item -ItemType Directory .\vendor | Out-Null
-            foreach ($pattern in 'comtypes','comtypes-*.dist-info','opencc','opencc_python_reimplemented-*.dist-info','_sounddevice_data','_sounddevice.py','sounddevice.py','sounddevice-*.dist-info') {
+            foreach ($pattern in 'comtypes','comtypes-*.dist-info','_sounddevice_data','_sounddevice.py','sounddevice.py','sounddevice-*.dist-info') {
                 Copy-Item (Join-Path $VendorSource $pattern) -Destination .\vendor -Recurse
             }
         } elseif ($Package) {
@@ -26,7 +26,7 @@ try {
         & .\fixtures.ps1
         if (!(Test-Path .\samples\1.wav)) { throw 'No synthetic speech fixture.' }
     }
-    & $Python -E -B -X utf8 -m unittest test_core test_message test_hotwords test_edit_tracking test_delivery
+    & $Python -E -B -X utf8 -m unittest test_core test_message test_hotwords test_edit_tracking test_delivery test_ui
     if ($LASTEXITCODE) { throw 'Windows regression failed.' }
     if ($Package) {
         & .\package-local.ps1

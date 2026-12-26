@@ -18,7 +18,7 @@ class Delivery(unittest.TestCase):
         self.addCleanup(ctx.close)
         path = ctx.enter_context(tempfile.TemporaryDirectory())
         for obj, attr, result in [
-            (app.Main, "prepare", None), (app.native, "register", True),
+            (app.native, "register", True),
             (app.native, "unregister", None), (app.native, "escape", None),
             (app.sd, "query_devices", []), (app.FloatBar, "show_state", None),
             (app, "spawn", None), (app.native, "classic", False),
@@ -26,7 +26,9 @@ class Delivery(unittest.TestCase):
             ctx.enter_context(patch.object(obj, attr, lambda *args, value=result, **kw: value))
         ctx.enter_context(patch.object(app.sd, "RawInputStream"))
         self.win = app.Main(Path(path), test=True)
-        self.win.mode = 1
+        self.win.configured = True
+        self.win.store.set("key", "sk-" + "x" * 20)
+        ctx.enter_context(patch.object(app, "CloudStream"))
         self.win.monitor.stop()
         self.win.store.set("learn_edits", "0")
         ctx.callback(self.win.store.db.close)
@@ -71,7 +73,7 @@ class Delivery(unittest.TestCase):
 
     def test_connection_draft_saved_cancel_and_timeout(self):
         w = self.win
-        w.to_cloud()
+        w.switch(3)
         saved = "sk-" + "a" * 24
         draft = "sk-" + "b" * 24
         w.store.set("key", saved)
@@ -141,27 +143,30 @@ class Delivery(unittest.TestCase):
         self.assertIn("注册失败", w.check_labels["全局口述键"].text())
         w.recheck()
         self.assertTrue(w.armed)
-        self.assertFalse(w.setup_ready())
-        w.device.addItem("模拟麦克风")
-        w.recog.model = object()
-        w.test_key()
+        self.assertIn("0 / 3", w.summary.text())
+        w.got_audio.set()
+        w.mic_timer.stop()
+        w.mic_test.active = True
+        w.finish_mic_test()
         w.handle_hotkey()
-        self.assertTrue(w.setup_ready())
+        self.assertIn("2 / 3", w.summary.text())
+        w.probe.ok = True
+        w.poll_probe()
+        self.assertIn("3 / 3", w.summary.text())
         w.finish_setup()
-        self.assertEqual(w.store.get("setup_done"), "1")
         self.assertEqual(w.stack.currentIndex(), 0)
 
     def test_cloud_model_setting(self):
         win = self.win
         combo = win.model_combo
         self.assertTrue(win.model_row.isHidden())
-        self.assertTrue(win.key_link.isHidden())
-        win.to_cloud()
+        win.switch(3)
         self.assertFalse(win.key_link.isHidden())
         self.assertIn("去阿里云获取 API Key", win.key_link.text())
         with patch.object(app.QDesktopServices, "openUrl") as launch:
             win.key_link.click()
             launch.assert_called_once_with(app.QUrl("https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"))
+        win.advanced.click()
         self.assertFalse(win.model_row.isHidden())
         self.assertEqual(combo.currentText(), app.MODEL)
         custom = "Example-ASR_v2.1-message"

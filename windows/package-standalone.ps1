@@ -6,8 +6,8 @@ try {
     & $Python -I -m PyInstaller --clean --noconfirm --windowed --onedir --debug noarchive --contents-directory runtime --name Inko --icon "$pwd\brand.ico" `
         --specpath build\standalone --distpath release\standalone --workpath build\standalone `
         --add-data "$pwd\samples\1.wav;samples" --add-data "$pwd\..\shared\lab.txt;." `
-        --collect-data opencc --collect-all comtypes --collect-all _sounddevice_data `
-        --collect-data faster_whisper --collect-binaries ctranslate2 --hidden-import win32timezone `
+        --collect-all comtypes --collect-all _sounddevice_data `
+        --hidden-import win32timezone `
         --exclude-module tkinter --exclude-module PySide6.QtWebEngineWidgets frozen.py
     if ($LASTEXITCODE) { throw 'Freezing failed.' }
     # Keep the dependency collection, but start the GUI with the original CPython

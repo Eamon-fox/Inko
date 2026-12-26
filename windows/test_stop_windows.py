@@ -12,7 +12,7 @@ from PySide6.QtTest import QTest
 qt=app.QApplication([])
 qt.setQuitOnLastWindowClosed(False)
 with ExitStack() as ctx:
-    for obj, attr, val in [(app.Main,'prepare',None),(app.native,'register',True),
+    for obj, attr, val in [(app.native,'register',True),
          (app.native,'unregister',None),(app.native,'escape',None),(app.sd,'query_devices',[]),
          (app,'spawn',None)]:
         ctx.enter_context(patch.object(obj,attr,lambda *a, value=val, **kw: value))
@@ -21,7 +21,9 @@ with ExitStack() as ctx:
     win=app.Main(Path(path),test=True)
     ctx.callback(win.store.db.close)
     ctx.callback(win.quit)
-    win.mode=1
+    ctx.enter_context(patch.object(app, 'CloudStream'))
+    win.configured=True
+    win.switch(0)
     win.store.set("learn_edits","0")
     def box(x):
         h=w.CreateWindowEx(8,'EDIT','',0x10CF0080,x,220,520,185,0,0,0,None)

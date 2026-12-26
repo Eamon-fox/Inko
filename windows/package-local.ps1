@@ -10,6 +10,9 @@ Copy-Item -LiteralPath ..\shared\lab.txt -Destination $stage -Force
 Copy-Item -LiteralPath app.py,engine.py,native.py,message_asr.py,storage.py,style.py,check_microphone.py,hotwords.py,window_hints.py,edit_tracking.py -Destination $stage -Force
 New-Item -ItemType Directory -Path "$stage\samples" -Force | Out-Null
 Copy-Item -LiteralPath .\samples\1.wav -Destination "$stage\samples" -Force
-Copy-Item -LiteralPath .\vendor -Destination $stage -Recurse -Force
+New-Item -ItemType Directory -Path "$stage\vendor" -Force | Out-Null
+Get-ChildItem .\vendor -Name | Where-Object { $_ -match '^(comtypes|_?sounddevice)' } | ForEach-Object {
+    Copy-Item -LiteralPath (Join-Path .\vendor $_) -Destination "$stage\vendor" -Recurse -Force
+}
 & ISCC.exe /Q .\Inko-local.iss
 if ($LASTEXITCODE) { throw 'Installer compilation failed' }

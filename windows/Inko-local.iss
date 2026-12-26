@@ -1,8 +1,8 @@
 ﻿[Setup]
 AppId=VoiceInk.Desktop
 AppName=Inko
-AppVersion=0.6.3
-AppVerName=Inko 0.6.3
+AppVersion=0.7.0
+AppVerName=Inko 0.7.0
 AppPublisher=Inko
 DefaultDirName={localappdata}\Programs\Inko
 DisableProgramGroupPage=yes
@@ -16,14 +16,14 @@ UninstallDisplayName=Inko
 UninstallDisplayIcon={app}\Inko.exe
 OutputDir=release
 #ifdef Standalone
-OutputBaseFilename=Inko-Windows-x64-0.6.3
+OutputBaseFilename=Inko-Windows-x64-0.7.0
 #else
-OutputBaseFilename=Inko-Setup-0.6.3
+OutputBaseFilename=Inko-Setup-0.7.0
 #endif
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
-VersionInfoVersion=0.6.3.0
+VersionInfoVersion=0.7.0.0
 VersionInfoProductName=Inko
 VersionInfoDescription=Inko · Windows 语音输入
 ChangesAssociations=yes
@@ -37,10 +37,20 @@ Name: autostart; Description: "登录 Windows 时自动在托盘启动"
 #ifdef Standalone
 Source: "release\standalone\Inko\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyo"; Flags: ignoreversion recursesubdirs createallsubdirs
 #else
-Source: "release\current-pc\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyc,*.pyo,vendor\bin\*,vendor\comtypes\test\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "release\current-pc\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyc,*.pyo,vendor\opencc*\*,vendor\bin\*,vendor\comtypes\test\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
 [InstallDelete]
+#ifdef Standalone
+Type: filesandordirs; Name: "{app}\runtime\faster_whisper"; Check: UpgradingLegacy
+Type: filesandordirs; Name: "{app}\runtime\ctranslate2"; Check: UpgradingLegacy
+Type: filesandordirs; Name: "{app}\runtime\opencc"; Check: UpgradingLegacy
+Type: filesandordirs; Name: "{app}\runtime\av"; Check: UpgradingLegacy
+Type: filesandordirs; Name: "{app}\runtime\av.libs"; Check: UpgradingLegacy
+Type: filesandordirs; Name: "{app}\runtime\onnxruntime"; Check: UpgradingLegacy
+Type: filesandordirs; Name: "{app}\runtime\tokenizers"; Check: UpgradingLegacy
+Type: filesandordirs; Name: "{app}\runtime\huggingface_hub"; Check: UpgradingLegacy
+#endif
 Type: files; Name: "{userdesktop}\声笺.lnk"; Check: UpgradingLegacy
 Type: files; Name: "{userprograms}\声笺.lnk"; Check: UpgradingLegacy
 Type: files; Name: "{app}\VoiceInk.exe"; Check: UpgradingLegacy

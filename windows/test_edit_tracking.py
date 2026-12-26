@@ -140,7 +140,6 @@ class Controls(unittest.TestCase):
         target = (h, h, el.CurrentProcessId, tuple(el.GetRuntimeId()))
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.object(app.Main, "prepare", lambda self: None),
             patch.object(app.native, "register", return_value=True),
             patch.object(app.native, "unregister"),
             patch.object(app.native, "escape"),
@@ -166,7 +165,6 @@ class Controls(unittest.TestCase):
 
             try:
                 w.monitor.stop()
-                w.mode = 2
                 w.store.set("window_hints", "0")
                 text = "继续讨论。\n" + BASE
 
@@ -262,7 +260,6 @@ class Controls(unittest.TestCase):
         self.assertEqual(qt.platformName(), "offscreen")
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.object(app.Main, "prepare", lambda self: None),
             patch.object(app.native, "register", return_value=True),
             patch.object(app.native, "unregister"),
             patch.object(app.native, "escape"),
@@ -272,8 +269,7 @@ class Controls(unittest.TestCase):
             w = app.Main(Path(tmp), test=True)
             try:
                 w.monitor.stop()
-                w.mode = 2
-                w.store.set("mode", "2")
+                w.secret.setText("sk-" + "x" * 24)
                 w.store.set("use_words", "1")
                 w.switch(2)
                 w.show()
@@ -298,7 +294,6 @@ class Controls(unittest.TestCase):
                 self.assertNotIn("DiscardTerm", dict(w.store.words()))
                 gen = w.watcher.generation
                 w.learn_toggle.setChecked(False)
-                w.models.setCurrentIndex(1)
                 w.save()
                 self.assertEqual(w.store.get("learn_edits"), "0")
                 w.on_correction(gen, "NeverLearn")

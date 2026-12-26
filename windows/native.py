@@ -126,7 +126,7 @@ def paste(target, revision):
     return user.SendInput(4, events, c.sizeof(Input)) == 4
 
 
-KEYS = {"F8": 0x77, "F9": 0x78, "F10": 0x79, "F7": 0x76, "右 Alt": 0xA5, "右 Ctrl": 0xA3}
+KEYS = {"右 Alt": 0xA5, "右 Ctrl": 0xA3, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F7": 0x76}
 
 
 def register(key):
