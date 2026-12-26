@@ -17,6 +17,7 @@ WINDOW_TITLE = "Inko · 语音输入"
 SHOW_MAIN = win32con.WM_APP + 114
 MODES = ["本机识别 + Qwen 润色", "本机识别 + 基础整理", "千问 Message · 推荐"]
 RECORDING_LIMITS = (300, 600, 900, 1800)
+KEY_URL = "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"
 
 
 def recording_limit(store):
@@ -543,7 +544,9 @@ class Main(QWidget):
         self.secret = line("填写北京地域 DashScope API Key，留空沿用已保存的密钥")
         self.secret.setEchoMode(QLineEdit.Password)
         self.secret.setClearButtonEnabled(False)
-        cfg.addWidget(self.secret)
+        self.key_link = btn("获取 API Key ↗", lambda: QDesktopServices.openUrl(QUrl(KEY_URL)), "link")
+        self.key_link.setToolTip("打开阿里云百炼北京地域的 API Key 管理页")
+        cfg.addLayout(row(self.secret, self.key_link))
         self.model_row = QWidget()
         model_layout = box(self.model_row, False)
         model_layout.addWidget(label("模型 ID", 15, INK, 600))
@@ -645,6 +648,7 @@ class Main(QWidget):
             ][idx]
         )
         self.secret.setVisible(idx == 2)
+        self.key_link.setVisible(idx == 2)
         self.model_row.setVisible(idx == 2)
         self.polish_toggle.setVisible(idx == 2)
         self.words_toggle.setVisible(idx == 2)

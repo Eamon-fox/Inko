@@ -3,6 +3,44 @@ import Cocoa
 import Carbon.HIToolbox
 import SwiftUI
 
+enum MenuBarIcon {
+  // Fill the menu bar's 18-point artwork area, independent of the system symbol font.
+  static func image(phase: Phase, ready: Bool, development: Bool) -> NSImage {
+    let name: String?
+    switch phase {
+    case .listening: name = "record.circle.fill"
+    case .busy: name = "ellipsis.circle"
+    default: name = ready && development ? "hammer.circle" : nil
+    }
+    let size = NSSize(width: 18, height: 18)
+    let symbol = name.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+    let image = NSImage(size: size, flipped: true) { rect in
+      NSColor.black.setFill()
+      if let symbol {
+        symbol.draw(in: rect)
+      } else {
+        // Match the app mark. Replace the short last bar with ! when setup needs attention.
+        for (i, height) in [6, 12, 18, 9, 5].enumerated() {
+          let x = CGFloat(i) * 4
+          let h = CGFloat(height)
+          if i == 4 && !ready {
+            NSBezierPath(roundedRect: .init(x: x, y: 3, width: 2, height: 8),
+                         xRadius: 1, yRadius: 1).fill()
+            NSBezierPath(ovalIn: .init(x: x, y: 13, width: 2, height: 2)).fill()
+          } else {
+            NSBezierPath(roundedRect: .init(x: x, y: (18 - h) / 2, width: 2, height: h),
+                         xRadius: 1, yRadius: 1).fill()
+          }
+        }
+      }
+      return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = AppProfile.current.title
+    return image
+  }
+}
+
 final class Keys {
   var tap: CFMachPort?
   var source: CFRunLoopSource?

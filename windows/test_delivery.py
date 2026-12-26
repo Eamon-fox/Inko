@@ -86,7 +86,12 @@ class Delivery(unittest.TestCase):
         win = self.win
         combo = win.model_combo
         self.assertTrue(win.model_row.isHidden())
+        self.assertTrue(win.key_link.isHidden())
         win.to_cloud()
+        self.assertFalse(win.key_link.isHidden())
+        with patch.object(app.QDesktopServices, "openUrl") as launch:
+            win.key_link.click()
+            launch.assert_called_once_with(app.QUrl("https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"))
         self.assertFalse(win.model_row.isHidden())
         self.assertEqual(combo.currentText(), app.MODEL)
         custom = "Example-ASR_v2.1-message"

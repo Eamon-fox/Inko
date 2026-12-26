@@ -268,12 +268,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
   }
   func updateIcon() {
     guard item != nil else { return }
-    let icon = NSImage(
-      systemSymbolName: phase == .listening
-        ? "record.circle.fill" : phase == .busy ? "ellipsis.circle" : !ready ? "exclamationmark.circle" : development ? "hammer.circle" : "waveform.circle",
-      accessibilityDescription: AppProfile.current.title)
-    icon?.isTemplate = true
-    item.button?.image = icon
+    item.button?.image = MenuBarIcon.image(phase: phase, ready: ready, development: development)
     item.button?.toolTip = AppProfile.current.title + " · " + (ready ? keyName + " 口述" : readinessMessage)
   }
   @objc func clicked() {
@@ -700,6 +695,8 @@ struct Home: View {
       d.message = "模型 ID 已保存，下次口述生效"
     } catch { d.message = error.localizedDescription }
   }
+  static let keyURL = URL(string: "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key")!
+
   var keyEditor: some View {
     HStack {
       SecureField(d.hasKey ? "密钥已存入钥匙串，留空沿用" : "填写百炼 API Key", text: $secret).textFieldStyle(
@@ -715,6 +712,9 @@ struct Home: View {
           d.message = d.hasKey ? "密钥已保存" : d.readinessMessage
         } catch { d.message = error.localizedDescription }
       }.disabled(secret.isEmpty)
+      Link("获取 API Key ↗", destination: Self.keyURL)
+        .help("打开阿里云百炼北京地域的 API Key 管理页")
+        .fixedSize()
     }
   }
   var config: some View {

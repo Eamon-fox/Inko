@@ -39,6 +39,14 @@ if args.contains("--test-development") {
 }
 if args.contains("--test-setup") {
   NSApplication.shared.setActivationPolicy(.prohibited)
+  for phase in [Phase.idle, .listening, .busy] {
+    for ready in [false, true] {
+      let image = MenuBarIcon.image(phase: phase, ready: ready, development: false)
+      precondition(image.size == NSSize(width: 18, height: 18) && image.isTemplate)
+      precondition(image.tiffRepresentation != nil)
+    }
+  }
+  precondition(Home.keyURL.host == "bailian.console.aliyun.com" && Home.keyURL.path.hasPrefix("/cn-beijing/"))
   let desk = Desk()
   desk.previouslyTrusted = true
   desk.applyPermissions(trust: false, listening: false, mic: .denied, input: true, paused: false)
