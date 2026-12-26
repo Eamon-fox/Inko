@@ -390,6 +390,7 @@ final class Desk: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDel
 
 struct Home: View {
   @ObservedObject var d: Desk
+  var isPreview = false
   @State var secret = ""
   @State var word = ""
   @State var search = ""
@@ -436,7 +437,7 @@ struct Home: View {
         Spacer()
         Label(d.ready ? "千问 3.1 已就绪" : "等待配置", systemImage: "circle.fill").font(.caption)
           .foregroundStyle(d.ready ? Color.green : accent)
-        Button("退出声笺", action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
+        Button(isPreview ? "退出预览" : "退出声笺", action: d.quit).buttonStyle(.plain).foregroundStyle(.secondary).padding(
           .top, 8)
       }.padding(18).padding(.top, 25).frame(width: 168).background(.thinMaterial)
       Divider()
@@ -447,9 +448,9 @@ struct Home: View {
           Text("千问 3.1 Message").font(.caption).foregroundStyle(.secondary)
         }
         switch d.page {
-        case 0: dictation
-        case 1: records
-        case 2: dictionary
+        case 0: dictation.disabled(isPreview)
+        case 1: records.disabled(isPreview)
+        case 2: dictionary.disabled(isPreview)
         default: config
         }
         Spacer(minLength: 0)
@@ -568,7 +569,7 @@ struct Home: View {
               set: { name in
                 UserDefaults.standard.set(name != "Fn", forKey: "rightOption")
                 d.keyName = name
-                d.updateIcon()
+                if !isPreview { d.updateIcon() }
               })
           ) {
             Text("Fn").tag("Fn")
@@ -587,12 +588,12 @@ struct Home: View {
         HStack {
           Text("麦克风")
           Spacer()
-          Button(d.micOK ? "已允许" : "允许麦克风") { d.allowMic() }.disabled(d.micOK)
+          Button(d.micOK ? "已允许" : "允许麦克风") { d.allowMic() }.disabled(isPreview || d.micOK)
         }
         HStack {
           Text("辅助功能 · 全局按键和光标输入")
           Spacer()
-          Button(d.access ? "已允许" : "打开辅助功能") { d.allowAccess() }.disabled(d.access)
+          Button(d.access ? "已允许" : "打开辅助功能") { d.allowAccess() }.disabled(isPreview || d.access)
         }
         Divider()
         Text("百炼北京地域").font(.headline)
@@ -607,7 +608,7 @@ struct Home: View {
               d.message = "密钥已保存"
             } catch { d.message = error.localizedDescription }
           }.disabled(secret.isEmpty)
-        }
+        }.disabled(isPreview)
         Toggle("千问原生润色", isOn: Binding(get: { !noPolish }, set: { noPolish = !$0 }))
         Toggle("使用动态热词", isOn: Binding(get: { !noWords }, set: { noWords = !$0 }))
         Toggle("参考最近写入的窗口", isOn: Binding(get: { !noContext }, set: { noContext = !$0; d.recent.removeAll() })).disabled(noWords)
@@ -617,6 +618,7 @@ struct Home: View {
         }))
         Text("成功写入后在本机匹配词典，供后续口述参考。新词经你确认才加入。").font(.caption).foregroundStyle(.secondary)
         Toggle("登录 Mac 时启动声笺", isOn: Binding(get: { d.login }, set: d.setLogin))
+          .disabled(isPreview)
         Text("语音实时发送至百炼，历史仅在此 Mac 加密保存。不会自动发送消息。").font(.caption).foregroundStyle(.secondary)
       }.padding(3)
     }
