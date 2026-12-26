@@ -33,7 +33,7 @@ try {
         if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
         $version = (Get-Content ..\VERSION -Raw).Trim()
         $file = Get-Item "release\VoiceInk-Setup-$version.exe"
-        if ($file.VersionInfo.ProductVersion -ne $version) { throw 'Unexpected installer version.' }
+        if ($file.VersionInfo.ProductVersion.Trim() -ne $version) { throw 'Unexpected installer version.' }
         $file | Select-Object FullName, Length
     }
 } finally {
