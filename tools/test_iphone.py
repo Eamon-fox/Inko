@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory() as temp:
     for name in ("server.py", "mobile_hints.py", "test_mobile.py", "shortcut.py"):
         shutil.copyfile(src / name, work / name)
     shutil.copyfile(root / "windows" / "hotwords.py", work / "hotwords.py")
+    shutil.copyfile(root / "shared" / "lab.txt", work / "lab.txt")
     private = work / "private"
     private.mkdir()
     for name, value in {"words.json": "[]", "dashscope": "sk-" + "example",

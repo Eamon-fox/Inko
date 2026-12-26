@@ -25,7 +25,7 @@ if args.contains("--test-development") {
   NSApplication.shared.setActivationPolicy(.prohibited)
   let testDesk = Desk()
   testDesk.hotkeyPaused = true
-  testDesk.micOK = true
+  testDesk.micStatus = .authorized
   precondition(!testDesk.trialReady)
   testDesk.hasKey = true
   precondition(testDesk.trialReady && !testDesk.ready)
@@ -33,9 +33,38 @@ if args.contains("--test-development") {
   precondition(testDesk.trialReady && !testDesk.ready)
   testDesk.hotkeyPaused = false
   precondition(testDesk.ready)
-  testDesk.micOK = false
+  testDesk.micStatus = .denied
   precondition(!testDesk.trialReady && !testDesk.ready)
   finish("OK development profile, hotkey policy and keychain isolation")
+}
+if args.contains("--test-setup") {
+  NSApplication.shared.setActivationPolicy(.prohibited)
+  let desk = Desk()
+  desk.previouslyTrusted = true
+  desk.applyPermissions(trust: false, listening: false, mic: .denied, input: true, paused: false)
+  precondition(!desk.trialReady && desk.accessHint.contains("失效"))
+  desk.hasKey = true
+  desk.applyPermissions(trust: true, listening: false, mic: .authorized, input: true, paused: false)
+  precondition(desk.trialReady && !desk.ready && desk.accessHint.contains("无法监听"))
+  desk.applyPermissions(trust: true, listening: true, mic: .authorized, input: true, paused: false)
+  precondition(desk.ready && desk.canFinishGuide)
+  desk.shortcut.start(at: 0, source: "first")
+  desk.shortcut.update(at: 1, source: "first", pressed: true)
+  precondition(desk.shortcut.state == .received && !desk.canFinishGuide)
+  desk.shortcut.update(at: 2, source: "second")
+  precondition(desk.shortcut.state == .conflict && desk.needsHelp)
+  desk.shortcut.start(at: 5, source: nil)
+  desk.shortcut.update(at: 15, source: nil)
+  precondition(desk.shortcut.state == .missed && desk.stream == nil && desk.mic == nil)
+  desk.shortcut.start(at: 20, source: nil)
+  desk.shortcut.update(at: 21, source: nil, pressed: true)
+  desk.shortcut.finish(.passed)
+  precondition(desk.canFinishGuide)
+  desk.micStatus = .restricted
+  precondition(!desk.ready && desk.microphoneHint.contains("限制"))
+  desk.applyPermissions(trust: false, listening: false, mic: .authorized, input: false, paused: false)
+  precondition(!desk.ready && !desk.trialReady && desk.shortcut.state == .idle)
+  finish("OK first run, permissions, input source changes and shortcut timeout")
 }
 if args.contains("--test-model") {
   let suite = "Inko.tests.\(UUID().uuidString)"

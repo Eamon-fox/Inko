@@ -144,7 +144,7 @@ class Events(QAbstractNativeEventFilter):
             QTimer.singleShot(0, self.win.reveal)
             return True, 0
         if m.message == 0x312 and m.wParam in (91, 92):
-            QTimer.singleShot(0, self.win.toggle if m.wParam == 91 else self.win.cancel)
+            QTimer.singleShot(0, self.win.handle_hotkey if m.wParam == 91 else self.win.cancel)
             return True, 0
         return False, 0
 
@@ -261,19 +261,24 @@ class Main(QWidget):
         self.monitor.timeout.connect(self.tick)
         self.running = False
         self.shutting = False
+        self.setup_done = self.store.get("setup_done", "1" if self.store.get("hot") else "0") == "1"
+        self.key_status = ""
+        self.last_check = ""
+        self.mic_error = False
         self.setup()
         self.setup_tray()
         self.armed = native.register(self.hot)
         if not self.armed:
             for key in ["F9", "F7", "F10"]:
                 if native.register(key):
+                    self.key_status = self.hot + " 被占用，已临时改用 " + key + "。请在设置中保存。"
                     self.hot = key
                     self.armed = True
                     break
         self.combo.setCurrentText(self.hot)
         self.monitor.start()
         self.refresh()
-        self.switch(0)
+        self.switch(0 if self.setup_done and self.armed and not self.key_status else 4)
         QTimer.singleShot(120, self.prepare)
 
     def setup(self):
@@ -298,6 +303,7 @@ class Main(QWidget):
                 ("历史记录", "history"),
                 ("个人词典", "book"),
                 ("设置", "settings"),
+                ("使用诊断", "check"),
             ]
         ):
             b = btn(" " + title, lambda i=i: self.switch(i), "nav", sym)
@@ -315,6 +321,7 @@ class Main(QWidget):
         self.page_records()
         self.page_words()
         self.page_config()
+        self.page_diagnostics()
 
     def page(self, title, tag=""):
         pg = QWidget()
@@ -405,6 +412,100 @@ class Main(QWidget):
         lay.addWidget(self.wordsearch)
         scroll, self.wordlist = scroller()
         lay.addWidget(scroll, 1)
+
+    def page_diagnostics(self):
+        lay, head = self.page("使用诊断" if self.setup_done else "开始使用 Inko")
+        head.addWidget(btn("重新检查", self.recheck, "link"))
+        scroll, inner = scroller()
+        lay.addWidget(scroll, 1)
+        self.check_labels = {}
+        for title, button, action in [
+            ("麦克风", "麦克风权限", lambda: QDesktopServices.openUrl(QUrl("ms-settings:privacy-microphone"))),
+            ("识别方式", "识别设置", lambda: self.switch(3)),
+            ("全局口述键", "测试按键", self.test_key),
+            ("试说一句", "去试写", lambda: self.switch(0)),
+        ]:
+            panel = card()
+            line_layout = box(panel, False, 15)
+            detail = box(None, True, gap=4)
+            detail.addWidget(label(title, 15, INK, 600))
+            info = label("", 13, GRAY, 400, True)
+            self.check_labels[title] = info
+            detail.addWidget(info)
+            line_layout.addLayout(detail, 1)
+            line_layout.addWidget(btn(button, action, "link"))
+            inner.addWidget(panel)
+        self.test_timer = QTimer(self)
+        self.test_timer.setSingleShot(True)
+        self.test_timer.timeout.connect(self.test_timeout)
+        self.guide_finish = btn("完成并开始使用", self.finish_setup, "primary")
+        lay.addLayout(row(btn("更换快捷键或设备", lambda: self.switch(3), "link"), None, self.guide_finish))
+
+    def recheck(self):
+        if self.session:
+            return
+        self.devices()
+        if not self.armed:
+            self.armed = native.register(self.hot)
+        if self.mode != 2 and not self.recog.model and not self.loading:
+            self.prepare()
+        self.refresh()
+        self.update_diagnostics()
+
+    def update_diagnostics(self):
+        mic = "检测到录音设备，试写可验证收音。"
+        if self.device.count() <= 1:
+            mic = "未列出麦克风。请连接设备，允许桌面应用访问麦克风后重新检查。"
+        if self.mic_error:
+            mic = "上次未能录音。检查麦克风权限，在设置中更换输入设备后再试。"
+        self.check_labels["麦克风"].setText(mic)
+        if self.mode == 2:
+            engine = "已配置百炼密钥，试写可验证模型和额度。" if self.store.get("key") else "缺少百炼密钥，请打开识别设置。"
+        else:
+            engine = self.backend_msg + "。本机识别需要 Whisper small，也可在设置中选择千问 Message。"
+        self.check_labels["识别方式"].setText(engine)
+        if not self.armed:
+            key = "全局键注册失败，请关闭冲突软件或更换快捷键。"
+        elif self.test_timer.isActive():
+            key = "请在 10 秒内按一下 " + self.hot + "。只检测按键，不录音。"
+        else:
+            key = self.key_status or (self.hot + " · 点测试按键，确认能收到快捷键。")
+        self.check_labels["全局口述键"].setText(key)
+        self.check_labels["试说一句"].setText(self.last_check or
+            "在口述页点「开始口述」并说一句话。云端模式会上传语音并按量计费。")
+        self.guide_finish.setText("完成并开始使用" if self.setup_ready() else "稍后设置")
+
+    def setup_ready(self):
+        engine_ready = self.store.get("key") if self.mode == 2 else self.recog.model
+        return (self.armed and not self.mic_error and self.device.count() > 1
+                and bool(engine_ready) and not self.test_timer.isActive()
+                and not self.key_status.startswith("未收到"))
+
+    def finish_setup(self):
+        if self.setup_ready():
+            self.setup_done = True
+            self.store.set("setup_done", "1")
+        self.switch(0)
+
+    def test_key(self):
+        if self.session or not self.armed:
+            return
+        self.key_status = ""
+        self.test_timer.start(10000)
+        self.update_diagnostics()
+
+    def test_timeout(self):
+        self.key_status = "未收到 " + self.hot + "。请检查功能键模式或更换快捷键。"
+        self.update_diagnostics()
+
+    def handle_hotkey(self):
+        if not self.session and (self.test_timer.isActive() or
+                                 self.stack.currentIndex() == 4 and self.isActiveWindow()):
+            self.test_timer.stop()
+            self.key_status = "已收到 " + self.hot + "。如果其他应用也有响应，请更换快捷键。"
+            self.update_diagnostics()
+            return
+        self.toggle()
 
     def page_config(self):
         lay, head = self.page("设置")
@@ -607,6 +708,8 @@ class Main(QWidget):
             self.watcher.cancel()
             self.suggestion.hide()
             self.pending_words.clear()
+        self.key_status = ""
+        self.last_check = ""
         self.mode = mode
         self.store.set("device", self.device.currentText())
         self.store.set("hot", self.hot)
@@ -636,6 +739,7 @@ class Main(QWidget):
         self.tray.setToolTip("Inko · 双击打开")
         self.menu = QMenu()
         self.menu.addAction("打开 Inko", self.reveal)
+        self.menu.addAction("使用诊断", lambda: self.reveal(4))
         self.menu.addAction("历史记录", lambda: self.reveal(1))
         self.menu.addSeparator()
         self.menu.addAction("退出 Inko", self.quit)
@@ -649,6 +753,13 @@ class Main(QWidget):
             self.tray.show()
 
     def switch(self, i):
+        if i == 4:
+            if self.session:
+                self.feedback.setText("请先结束口述再进行诊断。")
+                return
+            self.update_diagnostics()
+        else:
+            self.test_timer.stop()
         self.stack.setCurrentIndex(i)
         for j, b in enumerate(self.nav):
             b.setChecked(j == i)
@@ -1083,6 +1194,7 @@ class Main(QWidget):
             )
             s.started = time.perf_counter()
             s.stream.start()
+            self.mic_error = False
             stage = "识别服务"
             if s.mode == 2:
                 cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
@@ -1110,7 +1222,7 @@ class Main(QWidget):
             if down and any(win32api.GetAsyncKeyState(k) & 0x8000 for k in range(0x30, 0x5B)):
                 self.mod_chord = True
             if self.previous and not down and not self.mod_chord:
-                self.toggle()
+                self.handle_hotkey()
             self.previous = down
         if not s or s != self.session:
             return
@@ -1214,6 +1326,7 @@ class Main(QWidget):
         if s is None:
             if stage == "ready":
                 self.backend_msg = value
+                self.update_diagnostics()
                 if self.mode != 2:
                     self.backend.setText("●  " + value)
             elif stage == "loaded":
@@ -1357,6 +1470,13 @@ class Main(QWidget):
             f"{s.source}    识别 {s.asr:.2f} 秒    整理 {max(0, before - s.stop - s.asr):.2f} 秒    共 {total:.2f} 秒   "
             + details
         )
+        if s.source == "本机回退":
+            self.last_check = s.note
+        elif ok and s.kind != "sample":
+            self.last_check = "已成功识别。"
+            if self.armed and not self.setup_done:
+                self.store.set("setup_done", "1")
+                self.setup_done = True
         self.reset()
         if self.stack.currentIndex() == 1:
             self.records()
@@ -1382,6 +1502,10 @@ class Main(QWidget):
             return
         s.cancel()
         self.reset()
+        if reason != "已取消":
+            self.mic_error = "麦克风" in reason
+            self.last_check = reason
+            reason += " · 打开「使用诊断」检查"
         self.feedback.setText(reason)
         if reason == "已取消":
             self.bar.show_state("off")
@@ -1393,6 +1517,7 @@ class Main(QWidget):
             self.fail(self.session, "已取消")
 
     def closeEvent(self, e):
+        self.test_timer.stop()
         if self.shutting:
             e.accept()
             return
@@ -1441,16 +1566,17 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.5.2")
+    app.setApplicationVersion("0.6.0")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)
     win = Main()
-    if "--tray" in sys.argv and win.tray.isSystemTrayAvailable():
+    if "--tray" in sys.argv and win.stack.currentIndex() != 4 and win.tray.isSystemTrayAvailable():
         win.winId()
     else:
         win.show()
-        win.pad.setFocus()
+        if win.stack.currentIndex() == 0:
+            win.pad.setFocus()
     app.exec()
 
 

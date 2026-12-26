@@ -1,6 +1,6 @@
 """Single-device, in-memory relay. No recording, transcript, or credential logs."""
 
-import asyncio, collections, hmac, io, json, time, uuid
+import asyncio, collections, hmac, io, json, os, re, time, uuid
 from pathlib import Path
 from aiohttp import web, ClientSession, ClientTimeout, WSMsgType
 import av
@@ -11,7 +11,17 @@ PRIVATE = ROOT / "private"
 MAX_BYTES = 16 * 1024 * 1024
 MAX_SECONDS = 300
 URL = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
-MODEL = "qwen-audio-3.1-asr-flash-message"
+DEFAULT_MODEL = "qwen-audio-3.1-asr-flash-message"
+
+
+def message_model(value):
+    model = value.strip()
+    if model.lower().startswith("sk-") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", model):
+        return DEFAULT_MODEL
+    return model
+
+
+MODEL = message_model(os.environ.get("VOICEINK_MODEL_ID", ""))
 KEY = (PRIVATE / "dashscope").read_text().strip()
 TOKEN = (PRIVATE / "phone").read_text().strip()
 HINTS = MobileHints(PRIVATE)

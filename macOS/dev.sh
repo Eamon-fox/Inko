@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 app="build/Inko Dev.app"
 binary="$app/Contents/MacOS/InkoPreview"
 plist="$app/Contents/Info.plist"
-sources=(Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift)
+sources=(Engine.swift Desktop.swift Setup.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift)
 for source in "${sources[@]}" dev.sh Info.plist ../shared/lab.txt; do
     if [[ ! -x "$binary" || ! -f "$plist" || "$source" -nt "$binary" ]]; then
         mkdir -p "$app/Contents/MacOS"
@@ -24,6 +24,7 @@ done
 codesign --verify --strict "$app"
 if [[ "${1:-}" == "--check" ]]; then
     "$binary" --test-development
+    "$binary" --test-setup
     "$binary" --test-model
     "$binary" --test-recording-limit
     "$binary" --test-hints

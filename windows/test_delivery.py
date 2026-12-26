@@ -54,6 +54,34 @@ class Delivery(unittest.TestCase):
         s.raw = self.text
         return s
 
+    def test_first_run_and_key_check_never_records(self):
+        w = self.win
+        self.assertEqual(w.stack.currentIndex(), 4)
+        w.test_key()
+        self.assertTrue(w.test_timer.isActive())
+        w.handle_hotkey()
+        self.assertIn("已收到", w.key_status)
+        self.assertIsNone(w.session)
+        app.sd.RawInputStream.assert_not_called()
+        w.test_key()
+        w.test_timer.stop()
+        w.test_timeout()
+        self.assertIn("未收到", w.key_status)
+        w.armed = False
+        w.update_diagnostics()
+        self.assertIn("注册失败", w.check_labels["全局口述键"].text())
+        w.recheck()
+        self.assertTrue(w.armed)
+        self.assertFalse(w.setup_ready())
+        w.device.addItem("模拟麦克风")
+        w.recog.model = object()
+        w.test_key()
+        w.handle_hotkey()
+        self.assertTrue(w.setup_ready())
+        w.finish_setup()
+        self.assertEqual(w.store.get("setup_done"), "1")
+        self.assertEqual(w.stack.currentIndex(), 0)
+
     def test_cloud_model_setting(self):
         win = self.win
         combo = win.model_combo

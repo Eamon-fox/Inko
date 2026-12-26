@@ -13,9 +13,10 @@ for n in 16 32 128 256 512; do
 done
 iconutil -c icns build/Inko.iconset -o "$app/Contents/Resources/Inko.icns"
 fi
-swiftc -swift-version 5 -target arm64-apple-macos14.0 -O Engine.swift Desktop.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift -o "$app/Contents/MacOS/Inko"
+swiftc -swift-version 5 -target arm64-apple-macos14.0 -O Engine.swift Desktop.swift Setup.swift Paste.swift Hints.swift Corrections.swift App.swift main.swift -o "$app/Contents/MacOS/Inko"
 codesign --force --sign - --identifier local.voiceink.mac "$app"
 codesign --verify --strict "$app"
+"$app/Contents/MacOS/Inko" --test-setup
 "$app/Contents/MacOS/Inko" --test-model
 "$app/Contents/MacOS/Inko" --test-recording-limit
 "$app/Contents/MacOS/Inko" --test-hints

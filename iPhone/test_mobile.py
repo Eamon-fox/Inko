@@ -13,6 +13,11 @@ from mobile_hints import MobileHints
 
 
 class MobileTests(unittest.IsolatedAsyncioTestCase):
+    def test_message_model(self):
+        self.assertEqual(server.message_model(" test-Msg_v1.2 "), "test-Msg_v1.2")
+        for invalid in ("", "sk-example", "bad id", "https://example.org"):
+            self.assertEqual(server.message_model(invalid), server.DEFAULT_MODEL)
+
     async def test_word_and_transcribe(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
