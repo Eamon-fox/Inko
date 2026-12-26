@@ -3,7 +3,7 @@ param([string]$Python = "$PSScriptRoot\build\clean\Scripts\python.exe")
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    & $Python -I -m PyInstaller --noconfirm --windowed --onedir --name Inko --icon "$pwd\brand.ico" `
+    & $Python -I -m PyInstaller --clean --noconfirm --windowed --onedir --name Inko --icon "$pwd\brand.ico" `
         --specpath build\standalone --distpath release\standalone --workpath build\standalone `
         --add-data "$pwd\samples\1.wav;samples" --add-data "$pwd\..\shared\lab.txt;." `
         --collect-data opencc --collect-all comtypes --collect-all _sounddevice_data `
