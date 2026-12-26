@@ -20,6 +20,23 @@ RECORDING_LIMITS = (300, 600, 900, 1800)
 KEY_URL = "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"
 
 
+def microphone_error(exc):
+    """Keep the actual host code. PortAudio -9999 alone does not explain the failure."""
+    code = exc.args[1] if len(exc.args) > 1 else "音频错误"
+    detail = str(code)
+    host = exc.args[2] if len(exc.args) > 2 else None
+    if isinstance(host, tuple) and len(host) >= 2:
+        index, number = host[:2]
+        try:
+            api = sd.query_hostapis(index)["name"] if index >= 0 else "Windows"
+        except Exception:
+            api = "Windows"
+        detail += f" · {api} {number}"
+        if api == "MME" and number == 11:
+            return f"麦克风启动失败（{detail}），Windows 拒绝了录音参数。请重新启动 Inko 并检查输入设备。"
+    return f"麦克风启动失败（{detail}），请检查输入设备和应用访问权限。"
+
+
 def recording_limit(store):
     saved = store.get("recording_limit_seconds")
     return next((seconds for seconds in RECORDING_LIMITS if str(seconds) == saved), 600)
@@ -265,7 +282,7 @@ class Main(QWidget):
         self.setup_done = self.store.get("setup_done", "1" if self.store.get("hot") else "0") == "1"
         self.key_status = ""
         self.last_check = ""
-        self.mic_error = False
+        self.mic_error = ""
         self.setup()
         self.setup_tray()
         self.armed = native.register(self.hot)
@@ -458,7 +475,7 @@ class Main(QWidget):
         if self.device.count() <= 1:
             mic = "未列出麦克风。请连接设备，允许桌面应用访问麦克风后重新检查。"
         if self.mic_error:
-            mic = "上次未能录音。检查麦克风权限，在设置中更换输入设备后再试。"
+            mic = self.mic_error
         self.check_labels["麦克风"].setText(mic)
         if self.mode == 2:
             engine = "已保存密钥，可在识别设置中测试连接。" if self.store.get("key") else "缺少阿里云百炼密钥，请打开识别设置。"
@@ -1276,7 +1293,7 @@ class Main(QWidget):
             )
             s.started = time.perf_counter()
             s.stream.start()
-            self.mic_error = False
+            self.mic_error = ""
             stage = "识别服务"
             if s.mode == 2:
                 cloud = CloudStream(s.key, s.hints, s.polish, model=s.model_id)
@@ -1290,8 +1307,7 @@ class Main(QWidget):
             if self.test:
                 traceback.print_exc()
             if isinstance(exc, sd.PortAudioError):
-                code = exc.args[1] if len(exc.args) >= 2 else "音频错误"
-                self.fail(s, f"麦克风启动失败（{code}），请检查输入设备")
+                self.fail(s, microphone_error(exc))
             else:
                 self.fail(s, f"{stage}启动失败，{type(exc).__name__}")
 
@@ -1585,8 +1601,11 @@ class Main(QWidget):
         s.cancel()
         self.reset()
         if reason != "已取消":
-            self.mic_error = "麦克风" in reason
-            self.last_check = reason
+            if "麦克风" in reason:
+                self.mic_error = reason
+                self.last_check = ""
+            else:
+                self.last_check = reason
             reason += " · 打开「使用诊断」检查"
         self.feedback.setText(reason)
         if reason == "已取消":
@@ -1650,7 +1669,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.6.2")
+    app.setApplicationVersion("0.6.3")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)

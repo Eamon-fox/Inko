@@ -1,8 +1,8 @@
 ﻿[Setup]
 AppId=VoiceInk.Desktop
 AppName=Inko
-AppVersion=0.6.2
-AppVerName=Inko 0.6.2
+AppVersion=0.6.3
+AppVerName=Inko 0.6.3
 AppPublisher=Inko
 DefaultDirName={localappdata}\Programs\Inko
 DisableProgramGroupPage=yes
@@ -16,14 +16,14 @@ UninstallDisplayName=Inko
 UninstallDisplayIcon={app}\Inko.exe
 OutputDir=release
 #ifdef Standalone
-OutputBaseFilename=Inko-Windows-x64-0.6.2
+OutputBaseFilename=Inko-Windows-x64-0.6.3
 #else
-OutputBaseFilename=Inko-Setup-0.6.2
+OutputBaseFilename=Inko-Setup-0.6.3
 #endif
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
-VersionInfoVersion=0.6.2.0
+VersionInfoVersion=0.6.3.0
 VersionInfoProductName=Inko
 VersionInfoDescription=Inko · Windows 语音输入
 ChangesAssociations=yes
@@ -35,7 +35,7 @@ Name: autostart; Description: "登录 Windows 时自动在托盘启动"
 
 [Files]
 #ifdef Standalone
-Source: "release\standalone\Inko\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyc,*.pyo,vendor\bin\*,vendor\comtypes\test\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "release\standalone\Inko\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyo"; Flags: ignoreversion recursesubdirs createallsubdirs
 #else
 Source: "release\current-pc\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyc,*.pyo,vendor\bin\*,vendor\comtypes\test\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
@@ -47,12 +47,15 @@ Type: files; Name: "{app}\VoiceInk.exe"; Check: UpgradingLegacy
 
 [Icons]
 #ifdef Standalone
-Name: "{userdesktop}\Inko"; Filename: "{app}\Inko.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Inko.exe"; AppUserModelID: "VoiceInk.Desktop"; Comment: "Inko · 语音输入"; Tasks: desktopicon
+#define InkoLink 'Filename: "{app}\runtime\pythonw.exe"; Parameters: "-I -B -X utf8 -m frozen"; WorkingDir: "{app}\runtime"; IconFilename: "{app}\Inko.exe"; AppUserModelID: "VoiceInk.Desktop"; Comment: "Inko · 语音输入"'
+Name: "{app}\runtime\Inko"; {#InkoLink}
+Name: "{app}\runtime\Inko-tray"; Filename: "{app}\runtime\pythonw.exe"; Parameters: "-I -B -X utf8 -m frozen --tray"; WorkingDir: "{app}\runtime"; IconFilename: "{app}\Inko.exe"; AppUserModelID: "VoiceInk.Desktop"; Comment: "Inko · 语音输入"
+Name: "{userdesktop}\Inko"; {#InkoLink}; Tasks: desktopicon
 #else
 Name: "{userdesktop}\Inko"; Filename: "{%USERPROFILE}\miniconda3\pythonw.exe"; Parameters: "-E -B -X utf8 ""{app}\app.py"""; WorkingDir: "{app}"; IconFilename: "{app}\Inko.exe"; AppUserModelID: "VoiceInk.Desktop"; Comment: "Inko · 语音输入"; Tasks: desktopicon
 #endif
 #ifdef Standalone
-Name: "{userprograms}\Inko"; Filename: "{app}\Inko.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Inko.exe"; AppUserModelID: "VoiceInk.Desktop"; Comment: "Inko · 语音输入"
+Name: "{userprograms}\Inko"; {#InkoLink}
 #else
 Name: "{userprograms}\Inko"; Filename: "{%USERPROFILE}\miniconda3\pythonw.exe"; Parameters: "-E -B -X utf8 ""{app}\app.py"""; WorkingDir: "{app}"; IconFilename: "{app}\Inko.exe"; AppUserModelID: "VoiceInk.Desktop"; Comment: "Inko · 语音输入"
 #endif
@@ -61,7 +64,7 @@ Name: "{userprograms}\Inko"; Filename: "{%USERPROFILE}\miniconda3\pythonw.exe"; 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "声笺"; Flags: deletevalue; Check: UpgradingLegacy
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\VoiceInk.exe"; Flags: deletekey; Check: UpgradingLegacy
 #ifdef Standalone
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Inko"; ValueData: """{app}\Inko.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Inko"; ValueData: """{app}\runtime\pythonw.exe"" -I -B -X utf8 -m frozen --tray"; Flags: uninsdeletevalue; Tasks: autostart
 #else
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Inko"; ValueData: """{%USERPROFILE}\miniconda3\pythonw.exe"" -E -B -X utf8 ""{app}\app.py"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
 #endif

@@ -105,7 +105,7 @@ class Whisper:
             if self.model is not None:
                 return
             lib = Path(sys.prefix) / "Lib/site-packages/torch/lib"
-            if getattr(sys, "frozen", False) and not self.cpu_only:
+            if not self.cpu_only and (getattr(sys, "frozen", False) or (ROOT / "python310._pth").is_file()):
                 lib = Path.home() / "miniconda3/Lib/site-packages/torch/lib"
             if lib.is_dir():
                 os.environ["PATH"] = str(lib) + os.pathsep + os.environ.get("PATH", "")

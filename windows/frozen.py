@@ -41,8 +41,17 @@ def smoke():
 
 
 if __name__ == "__main__":
-    import multiprocessing
-    multiprocessing.freeze_support()
+    from pathlib import Path
+
+    runtime = Path(sys.executable).parent
+    # The ._pth file isolates imports from any Python installation on the PC.
+    dll_dirs = [os.add_dll_directory(str(runtime / name))
+                for name in (".", "pywin32_system32", "PySide6", "shiboken6", "numpy.libs", "av.libs", "ctranslate2")
+                if (runtime / name).is_dir()]
+    os.environ["QT_PLUGIN_PATH"] = str(runtime / "PySide6" / "plugins")
+    if "--check-microphone" in sys.argv:
+        from check_microphone import main
+        sys.exit(main())
     if "--self-check" in sys.argv:
         sys.exit(smoke())
     import app

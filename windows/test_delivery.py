@@ -41,6 +41,34 @@ class Delivery(unittest.TestCase):
         self.field = ctx.enter_context(patch.object(app, "field_text", return_value=""))
         self.text = "第一段。\n换窗口后继续说。"
 
+    def test_microphone_host_error_is_diagnosed_and_retry_recovers(self):
+        w = self.win
+        w.switch(0)
+        failure = app.sd.PortAudioError("opening", -9999, (0, 11, "bad parameter"))
+        with patch.object(app.sd, "query_hostapis", return_value={"name": "MME"}), \
+                patch.object(app.sd, "RawInputStream", side_effect=failure), \
+                patch.object(app.traceback, "print_exc"), patch.object(app, "CloudStream") as cloud:
+            w.record.click()
+            self.assertIsNone(w.session)
+            w.update_diagnostics()
+            diagnosis = w.check_labels["麦克风"].text()
+            self.assertIn("-9999", diagnosis)
+            self.assertIn("MME 11", diagnosis)
+            self.assertIn("参数", diagnosis)
+            self.assertNotIn("权限", diagnosis)
+            cloud.assert_not_called()
+        w.record.click()
+        self.assertFalse(w.mic_error)
+        w.session.stream.start.assert_called_once()
+        w.cancel()
+
+    def test_non_mme_error_does_not_use_mme_explanation(self):
+        with patch.object(app.sd, "query_hostapis", return_value={"name": "Windows WASAPI"}):
+            exc = app.sd.PortAudioError("opening", -9999, (2, 11, "other"))
+            self.assertIn("WASAPI 11", app.microphone_error(exc))
+            self.assertNotIn("拒绝了录音参数", app.microphone_error(exc))
+        self.assertIn("-9999", app.microphone_error(app.sd.PortAudioError("opening", -9999)))
+
     def test_connection_draft_saved_cancel_and_timeout(self):
         w = self.win
         w.to_cloud()
