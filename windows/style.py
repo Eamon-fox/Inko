@@ -42,6 +42,7 @@ QMenu::item:selected {background:#fae8e0;}
 QToolTip {background:#252528;color:white;padding:5px;border:none;}
 """
 PATHS = {
+    "check": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M7 12l3 3 7-7",
     "home": "M3 11L12 3L21 11V20H15V14H9V20H3Z",
     "history": "M3 11A9 9 0 1 1 5 18M3 5V11H9M12 7V12L16 14",
     "book": "M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20",
