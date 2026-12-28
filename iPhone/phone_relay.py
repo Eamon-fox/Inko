@@ -21,6 +21,40 @@ def install(app, token):
     active = None
     pending = {}
     listening = asyncio.Event()
+    invite = None
+
+    def expire(ticket):
+        nonlocal invite
+        if invite and invite[0] == ticket:
+            invite = None
+
+    async def handoff(req):
+        """One sealed, single-use envelope for a second browser storage context."""
+        nonlocal invite
+        if req.content_type != "application/json" or not 0 < (req.content_length or 0) <= 512:
+            raise web.HTTPBadRequest()
+        try:
+            data = await req.json()
+            ticket = data["ticket"]
+            if not isinstance(ticket, str) or not re.fullmatch("[0-9a-f]{64}", ticket):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            raise web.HTTPBadRequest()
+        loop = asyncio.get_running_loop()
+        if req.path.endswith("/invite"):
+            if not active or active[0] != data.get("room"):
+                raise web.HTTPConflict()
+            packet = data.get("packet")
+            if not isinstance(packet, str) or not re.fullmatch("[a-zA-Z0-9+/]{80}", packet):
+                raise web.HTTPBadRequest()
+            invite = (ticket, packet, loop.time() + 120)
+            loop.call_later(120, expire, ticket)
+            return web.json_response(True, headers=HEADERS)
+        if not invite or invite[0] != ticket or loop.time() >= invite[2]:
+            raise web.HTTPGone()
+        packet = invite[1]
+        invite = None
+        return web.json_response(packet, headers=HEADERS)
 
     async def page(req):
         script = req.path.endswith(".js")
@@ -100,4 +134,6 @@ def install(app, token):
 
     app.router.add_get("/input/", page)
     app.router.add_get("/input/input.js", page)
+    app.router.add_post("/input/invite", handoff)
+    app.router.add_post("/input/claim", handoff)
     app.router.add_post("/input/{op:listen|ack|status|send}", exchange)

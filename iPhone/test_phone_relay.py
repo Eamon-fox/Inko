@@ -32,6 +32,25 @@ class Relay(AioHTTPTestCase):
         await post("ack", dict(target, packet="result"), auth)
         self.assertEqual(await (await sender).json(), "result")
 
+    async def test_invite_requires_live_room_and_is_single_use(self):
+        target = dict(room="a"*64, challenge="b"*32)
+        envelope = dict(room=target["room"], ticket="c"*64, packet="D"*80)
+        async def post(op, data):
+            return await self.client.post("/input/"+op, json=data, headers={"X-Desktop": "x"*64})
+        self.assertEqual((await post("invite", envelope)).status, 409)
+        listener = asyncio.create_task(post("listen", target))
+        for _ in range(50):
+            if await (await post("status", target)).json():
+                break
+            await asyncio.sleep(.01)
+        self.assertEqual((await post("invite", dict(envelope, room="0"*64))).status, 409)
+        self.assertEqual((await post("invite", envelope)).status, 200)
+        self.assertEqual((await post("claim", dict(ticket="0"*64))).status, 410)
+        ticket = dict(ticket=envelope["ticket"])
+        self.assertEqual(await (await post("claim", ticket)).json(), envelope["packet"])
+        self.assertEqual((await post("claim", ticket)).status, 410)
+        listener.cancel()
+
     async def test_next_challenge(self):
         auth = {"X-Desktop": "x"*64}
         target = dict(room="a"*64, challenge="b"*32)

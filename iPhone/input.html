@@ -25,6 +25,11 @@ nav [data-key=enter]{color:#ffb295;background:#33231e}
 nav [data-key=left],nav [data-key=right]{font-size:21px}
 [hidden]{display:none!important}
 #mode{color:#f49a77;min-height:40px;padding:0 10px;background:#211914;border-radius:12px}
+#share{font-size:14px;color:#f49a77;min-height:38px}
+#transfer{padding:14px;border-radius:14px;background:#191919;color:#ddd;font-size:15px;line-height:1.55}
+#transfer button{color:#f49a77;width:100%;background:#33231e;border-radius:10px;margin-top:10px}
+#transfer input{font:14px monospace}
+#pair{background:#191919;padding:12px;font-size:15px;border-radius:10px}
 #mouse{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
 #pad{flex:1;display:grid;place-content:center;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;border-radius:18px;background:radial-gradient(#252525 1px,transparent 1px) 0 0/18px 18px,#101010;color:#aaa;text-align:center;line-height:2;font-size:14px}
 #pad.active{background-color:#191716}
@@ -36,8 +41,13 @@ nav [data-key=left],nav [data-key=right]{font-size:21px}
 footer{border-top:1px solid #232323;padding-top:10px}
 </style>
 <main>
-<header><b>Inko</b><span role="status" id="state">连接中…</span><button id="mode">触控板</button></header>
-<input hidden type="password" id="pair" placeholder="粘贴电脑上的配对链接" autocomplete="off">
+<header><b>Inko</b><span role="status" id="state">连接中…</span><button id="share" hidden>配对主屏幕</button><button id="mode">触控板</button></header>
+<section id="transfer" hidden>
+复制后打开主屏幕上的 Inko，粘贴到配对框。配对码仅限本人使用，2 分钟内有效。
+<input id="code" readonly hidden aria-label="一次性配对码">
+<button id="copy" disabled>正在生成…</button>
+</section>
+<input hidden type="password" id="pair" placeholder="粘贴一次性配对码或配对链接" autocomplete="off" autocapitalize="off" spellcheck="false">
 <textarea placeholder="在这里输入文字…" aria-label="输入文字" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
 <section id="mouse" hidden>
 <div id="pad">单指移动 · 轻点左键<br>双指上下滚动</div>

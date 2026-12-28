@@ -4,6 +4,8 @@ const box = $('textarea'), state = $('#state'), send = $('#send'), clear = $('#c
 const note = $('#note'), pair = $('#pair'), viewport = window.visualViewport;
 const keys = document.querySelectorAll('[data-key]');
 const mode=$('#mode'), mouse=$('#mouse'), pad=$('#pad'), clicks=document.querySelectorAll('[data-click]');
+const share=$('#share'), transfer=$('#transfer'), copy=$('#copy'), code=$('#code');
+const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const utf = new TextEncoder(), bytes = s => utf.encode(s);
 const hex = buf => Array.from(new Uint8Array(buf), x => x.toString(16).padStart(2,'0')).join('');
 const raw = s => Uint8Array.from(s.match(/../g), x => parseInt(x,16));
@@ -95,22 +97,24 @@ async function exchange(secret, target, payload, next=false) {
 }
 function connected(ok,label) {
   online=ok;
+  share.hidden=standalone || !ok;
+  pair.hidden=ok || claiming;
   state.textContent=label || (ok?'● 已连接':'电脑未连接');
   state.className=ok?'online':'';
   refresh();
 }
 async function check() {
-  if(checking || busy || moving || document.hidden) return;
+  if(checking || claiming || busy || moving || document.hidden) return;
   checking=true;
   try {
     const seed=load('seed'), key=load('key');
-    pair.hidden=!!(seed || key);
-    if(!pair.hidden) return connected(false,'请先扫码配对');
+    if(!key) return connected(false,'请粘贴配对码');
     let ready=!!(await status(key)).challenge;
     if(!ready && seed) {
       const target=await status(seed);
       if(target.challenge) ready=(await exchange(seed,target,{pair:key}))==='paired';
     }
+    if(claiming || load('key')!==key) return;
     if(ready) save('seed','');
     if(!busy && !moving) connected(ready,ready?null:seed?'等待配对':'电脑未连接');
   } catch {if(!busy && !moving) connected(false,'连接中断')}
@@ -127,11 +131,75 @@ function enroll(link) {
   pair.hidden=true;
   check();
 }
+let claiming=false, expiry;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const ticketFor=async secret=>hex(await crypto.subtle.digest('SHA-256',secret));
+const linkKey=(secret,use)=>crypto.subtle.importKey('raw',secret,'AES-GCM',false,[use]);
+function closeTransfer() {
+  clearTimeout(expiry);
+  code.value='';
+  transfer.hidden=true;
+  share.textContent='配对主屏幕';
+}
+share.onclick=async()=>{
+  if(!transfer.hidden) return closeTransfer();
+  transfer.hidden=false;
+  share.textContent='收起';
+  share.disabled=copy.disabled=code.hidden=true;
+  copy.textContent='正在生成…';
+  try {
+    const key=raw(load('key')), secret=random(32), iv=random(12);
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},await linkKey(secret,'encrypt'),key);
+    const packet=btoa(String.fromCharCode(...iv,...new Uint8Array(cipher)));
+    await post('invite',{room:await ticketFor(key),ticket:await ticketFor(secret),packet});
+    code.value='inko1-'+hex(secret);
+    copy.disabled=false;
+    copy.textContent='复制一次性配对码';
+    expiry=setTimeout(closeTransfer,120000);
+  } catch {
+    copy.textContent='生成失败，请收起后重试';
+  } finally {share.disabled=false}
+};
+copy.onclick=async()=>{
+  try {
+    await navigator.clipboard.writeText(code.value);
+    copy.textContent='已复制，打开主屏幕 Inko 粘贴';
+  } catch {
+    code.hidden=false;
+    code.focus();
+    code.select();
+    copy.textContent='请长按选中的配对码复制';
+  }
+};
+async function claim(secret) {
+  if(claiming) return;
+  claiming=true;
+  pair.value='';
+  pair.blur();
+  connected(false,'正在配对…');
+  try {
+    const aes=await linkKey(secret,'decrypt');
+    const packet=Uint8Array.from(atob(await post('claim',{ticket:await ticketFor(secret)})),c=>c.charCodeAt(0));
+    const key=hex(await crypto.subtle.decrypt({name:'AES-GCM',iv:packet.slice(0,12)},aes,packet.slice(12)));
+    if(key.length!==64) throw Error();
+    save('key',key);
+    save('seed','');
+    note.textContent='已导入配对';
+  } catch {
+    note.textContent='配对码无效或已过期';
+    connected(false,'请重新复制');
+    return;
+  } finally {claiming=false;pair.hidden=false}
+  check();
+}
 const fragment=location.hash;
 history.replaceState(null,'',location.pathname);
 if(fragment) enroll(fragment);
-pair.oninput=()=>enroll(pair.value.trim());
+pair.oninput=()=>{
+  const value=pair.value.trim();
+  if(/^inko1-[a-f0-9]{64}$/.test(value)) claim(raw(value.slice(6)));
+  else enroll(value);
+};
 async function transmit(button) {
   if(button.disabled || busy) return;
   nextTarget=null;
