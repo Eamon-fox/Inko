@@ -920,6 +920,9 @@ class Main(QWidget):
         self.menu.addAction("打开 Inko", self.reveal)
         self.menu.addAction("使用诊断", lambda: self.reveal(4))
         self.menu.addAction("历史记录", lambda: self.reveal(1))
+        if not self.test:
+            from floating_mic import FloatingMic
+            self.floating_mic = FloatingMic(self.menu, self.toggle, self.mic_state)
         if not self.test and "--phone" in sys.argv:
             attach_phone(self, self.menu, self.receive_phone)
         self.menu.addSeparator()
@@ -932,6 +935,11 @@ class Main(QWidget):
         )
         if not self.test:
             self.tray.show()
+
+    def mic_state(self):
+        if not self.session:
+            return "idle"
+        return "busy" if self.session.stop or self.session.delivering else "listening"
 
     def receive_phone(self, text, done):
         if self.session or self.shutting:

@@ -7,7 +7,7 @@ if (Test-Path "$stage\VoiceInk.exe") { Remove-Item -LiteralPath "$stage\VoiceInk
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /win32icon:brand.ico /reference:System.Windows.Forms.dll "/out:$stage\Inko.exe" Launcher.cs
 if ($LASTEXITCODE) { throw 'Launcher compilation failed' }
 Copy-Item -LiteralPath ..\shared\lab.txt -Destination $stage -Force
-Copy-Item -LiteralPath app.py,engine.py,native.py,message_asr.py,storage.py,style.py,check_microphone.py,hotwords.py,window_hints.py,edit_tracking.py -Destination $stage -Force
+Copy-Item -LiteralPath app.py,engine.py,native.py,message_asr.py,storage.py,style.py,floating_mic.py,check_microphone.py,hotwords.py,window_hints.py,edit_tracking.py -Destination $stage -Force
 New-Item -ItemType Directory -Path "$stage\samples" -Force | Out-Null
 Copy-Item -LiteralPath .\samples\1.wav -Destination "$stage\samples" -Force
 New-Item -ItemType Directory -Path "$stage\vendor" -Force | Out-Null
