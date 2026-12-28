@@ -1,6 +1,5 @@
 """Single Windows listener. Only opaque, live requests are forwarded."""
 import asyncio
-import hashlib
 import hmac
 import re
 from pathlib import Path
@@ -16,24 +15,13 @@ HEADERS = {
 }
 
 
-def install(app, token, transcribe=None):
+def install(app, token):
     if len(token) < 40:
         raise ValueError("Missing desktop credential")
     active = None
     pending = {}
     listening = asyncio.Event()
     invite = None
-    voice_grant = None
-
-    async def dictate(req):
-        nonlocal voice_grant
-        token = req.headers.get("X-Inko-Dictation", "")
-        digest = hashlib.sha256(token.encode()).hexdigest()
-        if (not voice_grant or asyncio.get_running_loop().time() >= voice_grant[1]
-                or not hmac.compare_digest(digest, voice_grant[0])):
-            raise web.HTTPUnauthorized()
-        voice_grant = None
-        return await transcribe(req)
 
     def expire(ticket):
         nonlocal invite
@@ -75,7 +63,7 @@ def install(app, token, transcribe=None):
                             charset="utf-8", headers=HEADERS)
 
     async def exchange(req):
-        nonlocal active, voice_grant
+        nonlocal active
         op = req.match_info["op"]
         if op in ("listen", "ack"):
             if not hmac.compare_digest(req.headers.get("X-Desktop", "").encode(), token.encode()):
@@ -119,9 +107,6 @@ def install(app, token, transcribe=None):
         if op == "ack":
             future = pending.get(key)
             if future and not future.done():
-                digest = data.get("voice")
-                if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
-                    voice_grant = (digest, asyncio.get_running_loop().time() + 30)
                 future.set_result(packet)
             return reply(None)
         if not active or active[:2] != key or len(pending) >= 4:
@@ -151,6 +136,4 @@ def install(app, token, transcribe=None):
     app.router.add_get("/input/input.js", page)
     app.router.add_post("/input/invite", handoff)
     app.router.add_post("/input/claim", handoff)
-    if transcribe is not None:
-        app.router.add_post("/input/dictate", dictate)
     app.router.add_post("/input/{op:listen|ack|status|send}", exchange)

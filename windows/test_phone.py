@@ -49,18 +49,20 @@ class PhoneTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 phone.receive(key, challenge, seal(**dict(move, **change)), True, deadline)
 
-    def test_dictation_is_bound_to_the_original_target(self):
-        client = Mock()
-        client.deliver = app.phone_input
-        with (patch.object(app.native, "focus", side_effect=[1, 2]),
-              patch.object(app.native, "ready", return_value=True),
-              patch.object(app, "copy_result") as copy):
-            grant = phone.Phone.voice(client, {"voice": "authorize"}, str)
-            self.assertTrue(grant.startswith("voice:"))
-            request = {"voice": grant[6:], "text": "test"}
-            self.assertEqual(phone.Phone.voice(client, request, str), "focus")
-            self.assertEqual(phone.Phone.voice(client, request, str), "expired")
-            copy.assert_not_called()
+    def test_remote_alt_uses_desktop_hotkey_without_editor(self):
+        import mic_dev
+        with (patch.object(app.native, "focus") as focus,
+              patch.object(mic_dev, "desktop_thread", return_value=123) as thread,
+              patch.object(app.native.user, "PostThreadMessageW", return_value=1) as post):
+            self.assertEqual(app.phone_input({"key": "rightAlt"}, str), "pressed")
+            post.assert_called_once_with(123, app.native.ALT_MESSAGE, 0, 0)
+            thread.return_value = None
+            self.assertEqual(app.phone_input({"key": "rightAlt"}, str), "offline")
+            focus.assert_not_called()
+        win = Mock(shutting=False)
+        win.session = object()
+        self.assertEqual(app.Main.receive_phone(win, {"key": "rightAlt"}, str), "pressed")
+        win.handle_hotkey.assert_called_once_with()
 
     def test_pointer(self):
         native = app.native

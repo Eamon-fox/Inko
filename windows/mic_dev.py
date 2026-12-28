@@ -38,8 +38,7 @@ def toggle():
     # Use the same thread message as Inko's existing right-Alt hook.
     # Do not synthesize a global modifier or change the foreground window.
     thread = desktop_thread()
-    if thread:
-        native.user.PostThreadMessageW(thread, native.ALT_MESSAGE, 0, 0)
+    return bool(thread and native.user.PostThreadMessageW(thread, native.ALT_MESSAGE, 0, 0))
 
 
 def state():

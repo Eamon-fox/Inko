@@ -1,6 +1,5 @@
 """A movable, non-activating dictation control for Windows."""
 import ctypes
-import time
 from ctypes import wintypes
 from PySide6.QtCore import Qt, QPoint, QPointF, QRectF, QTimer, QSettings
 from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient
@@ -23,7 +22,12 @@ class FloatingMic(QWidget):
         self.status = None
         self.anchor = None
         self.dragging = False
-        self.last_click = -1.0
+        self.pending = QTimer(self)
+        self.pending.setSingleShot(True)
+        self.pending.setTimerType(Qt.PreciseTimer)
+        # A remote second tap can take 340 ms plus a 180 ms hold to become a drag.
+        self.pending.setInterval(max(600, QApplication.doubleClickInterval()))
+        self.pending.timeout.connect(self.confirm_click)
         self.action = menu.addAction("悬浮麦克风")
         self.action.setCheckable(True)
         self.action.toggled.connect(self.enable)
@@ -48,6 +52,8 @@ class FloatingMic(QWidget):
             self.show()
             self.timer.start()
         else:
+            self.pending.stop()
+            self.anchor = None
             self.timer.stop()
             self.hide()
 
@@ -66,6 +72,7 @@ class FloatingMic(QWidget):
         status = self.state()
         if status == self.status:
             return
+        self.pending.stop()
         self.status = status
         label = {"idle": "开始口述", "listening": "结束口述", "busy": "正在识别",
                  "offline": "请先打开电脑上的 Inko"}[status]
@@ -74,6 +81,7 @@ class FloatingMic(QWidget):
         self.update()
 
     def mousePressEvent(self, event):
+        self.pending.stop()
         if event.button() == Qt.RightButton:
             self.action.setChecked(False)
         elif event.button() == Qt.LeftButton:
@@ -82,6 +90,10 @@ class FloatingMic(QWidget):
             self.dragging = False
             QToolTip.hideText()
             self.update()
+
+    def mouseDoubleClickEvent(self, event):
+        # Qt sends this instead of a second press. Keep tracking the held finger.
+        self.mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.anchor is None or not event.buttons() & Qt.LeftButton:
@@ -103,13 +115,14 @@ class FloatingMic(QWidget):
             self.prefs.setValue("position", self.pos())
             self.prefs.sync()
             return
-        now = time.monotonic()
-        if now-self.last_click < .35:
-            return
-        self.last_click = now
         self.refresh()
         if self.status in ("busy", "offline"):
             QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
+            return
+        self.pending.start()
+
+    def confirm_click(self):
+        if not self.isVisible() or self.anchor is not None or self.state() != self.status:
             return
         self.toggle()
         QTimer.singleShot(100, self.refresh)

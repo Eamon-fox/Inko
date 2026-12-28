@@ -25,6 +25,7 @@ class FloatingTests(unittest.TestCase):
         self.mic = FloatingMic(self.menu, self.toggle, self.state, self.settings)
         self.addCleanup(self.mic.close)
         self.app.processEvents()
+        self.mic.pending.setInterval(50)
 
     def test_control(self):
         mic = self.mic
@@ -32,17 +33,40 @@ class FloatingTests(unittest.TestCase):
         self.assertTrue(mic.testAttribute(Qt.WA_ShowWithoutActivating))
         QTest.mouseClick(mic, Qt.LeftButton)
         QTest.mouseClick(mic, Qt.LeftButton)
+        self.toggle.assert_not_called()
+        QTest.qWait(90)
         self.toggle.assert_called_once()
         self.state.return_value = "listening"
-        mic.last_click = -1
         mic.refresh()
         self.assertEqual(mic.accessibleName(), "结束口述")
         QTest.mouseClick(mic, Qt.LeftButton)
+        QTest.qWait(90)
         self.assertEqual(self.toggle.call_count, 2)
         self.state.return_value = "busy"
-        mic.last_click = -1
         QTest.mouseClick(mic, Qt.LeftButton)
+        QTest.qWait(90)
         self.assertEqual(self.toggle.call_count, 2)
+
+    def test_tap_hold_drag_never_toggles(self):
+        mic = self.mic
+        for press in (QTest.mousePress, QTest.mouseDClick):
+            QTest.mouseClick(mic, Qt.LeftButton)
+            press(mic, Qt.LeftButton, pos=QPoint(20, 20))
+            QTest.qWait(90)
+            self.toggle.assert_not_called()
+            QTest.mouseMove(mic, QPoint(8, 5))
+            QTest.mouseRelease(mic, Qt.LeftButton, pos=QPoint(20, 20))
+            QTest.qWait(90)
+            self.toggle.assert_not_called()
+
+    def test_external_toggle_or_hide_cancels_pending_click(self):
+        QTest.mouseClick(self.mic, Qt.LeftButton)
+        self.state.return_value = "listening"
+        QTest.qWait(90)
+        QTest.mouseClick(self.mic, Qt.LeftButton)
+        self.mic.action.setChecked(False)
+        QTest.qWait(90)
+        self.toggle.assert_not_called()
 
     def test_drag_and_hide(self):
         mic = self.mic

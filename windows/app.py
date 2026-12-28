@@ -151,16 +151,15 @@ def restore_clipboard(saved, revision):
 
 
 def phone_input(value, done):
-    """Pointer works across windows. Text and keys require a focused editor."""
+    """Use the global Inko shortcut even when stopping outside an editor."""
     if isinstance(value, dict) and "pointer" in value:
         return done(native.phone_pointer(value["pointer"], value["x"], value["y"]))
+    if value == {"key": "rightAlt"}:
+        from mic_dev import toggle
+        return done("pressed" if toggle() else "offline")
     target = native.focus()
     if not target or not native.ready(target):
         return done("focus")
-    if isinstance(value, dict) and "expected" in value:
-        if target != value["expected"]:
-            return done("focus")
-        value = value["text"]
     if isinstance(value, dict):
         return done(native.phone_key(target, value["key"]))
     text = value
@@ -942,6 +941,9 @@ class Main(QWidget):
         return "busy" if self.session.stop or self.session.delivering else "listening"
 
     def receive_phone(self, text, done):
+        if text == {"key": "rightAlt"} and not self.shutting:
+            self.handle_hotkey()
+            return done("pressed")
         if self.session or self.shutting:
             return done("busy")
         self.watcher.cancel()
