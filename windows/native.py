@@ -30,6 +30,9 @@ class KI(c.Structure):
     ]
 
 
+PHONE_MOUSE_TAG = 0x494E4B50  # Inko phone pointer, not a physical mouse
+
+
 class MI(c.Structure):
     _fields_ = [
         ("x", wt.LONG),
@@ -134,6 +137,7 @@ def phone_pointer(action, x, y):
     for event, flag in zip(events, flags):
         event.data.mi = MI(x, y, 0, flag, 0, 0) if action == "move" else MI(
             0, 0, y * 120, flag, 0, 0)
+        event.data.mi.extra = PHONE_MOUSE_TAG
     return "pointer" if user.SendInput(len(flags), events, c.sizeof(Input)) == len(flags) else "unknown"
 
 

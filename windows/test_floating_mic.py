@@ -32,6 +32,11 @@ class FloatingTests(unittest.TestCase):
         self.assertTrue(mic.windowFlags() & Qt.WindowDoesNotAcceptFocus)
         self.assertTrue(mic.testAttribute(Qt.WA_ShowWithoutActivating))
         QTest.mouseClick(mic, Qt.LeftButton)
+        self.toggle.assert_called_once()
+        self.assertFalse(mic.pending.isActive())
+        self.toggle.reset_mock()
+        mic.phone_press = True
+        QTest.mouseClick(mic, Qt.LeftButton)
         QTest.mouseClick(mic, Qt.LeftButton)
         self.toggle.assert_not_called()
         QTest.qWait(90)
@@ -49,6 +54,7 @@ class FloatingTests(unittest.TestCase):
 
     def test_tap_hold_drag_never_toggles(self):
         mic = self.mic
+        mic.phone_press = True
         for press in (QTest.mousePress, QTest.mouseDClick):
             QTest.mouseClick(mic, Qt.LeftButton)
             press(mic, Qt.LeftButton, pos=QPoint(20, 20))
@@ -60,6 +66,7 @@ class FloatingTests(unittest.TestCase):
             self.toggle.assert_not_called()
 
     def test_external_toggle_or_hide_cancels_pending_click(self):
+        self.mic.phone_press = True
         QTest.mouseClick(self.mic, Qt.LeftButton)
         self.state.return_value = "listening"
         QTest.qWait(90)
@@ -67,6 +74,15 @@ class FloatingTests(unittest.TestCase):
         self.mic.action.setChecked(False)
         QTest.qWait(90)
         self.toggle.assert_not_called()
+
+    def test_local_press_cancels_remote_timer(self):
+        self.mic.phone_press = True
+        QTest.mouseClick(self.mic, Qt.LeftButton)
+        self.mic.phone_press = False
+        QTest.mouseClick(self.mic, Qt.LeftButton)
+        self.toggle.assert_called_once()
+        QTest.qWait(90)
+        self.toggle.assert_called_once()
 
     def test_drag_and_hide(self):
         mic = self.mic

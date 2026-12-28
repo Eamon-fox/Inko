@@ -17,12 +17,15 @@ textarea,input{background:none;border:0;outline:none;color:#eee;font:19px/1.6 -a
 input{flex:none;border-bottom:1px solid #555;font-size:16px}
 button{background:none;border:0;color:#aaa;font:inherit;min-height:46px;padding:0;touch-action:manipulation}
 #send{background:#f49a77;color:#22120c;font-weight:600;border-radius:25px;padding:0 24px}
-button:disabled{opacity:.45}
+button{ -webkit-tap-highlight-color:transparent }
+button:disabled{opacity:1}
+#send[data-empty],#clear[data-empty]{opacity:.45}
+nav [data-key=backspace]{touch-action:none;-webkit-touch-callout:none}
 nav{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 1.1fr 1.3fr;gap:5px}
 #alt{color:#8ed8ba;background:#162920}
 @media(max-width:365px){main{padding-inline:10px}nav button{font-size:14px}}
 nav button{background:#1c1c1e;color:#ddd;border-radius:11px;user-select:none;-webkit-user-select:none}
-nav button:active{background:#414145}
+nav button:active{box-shadow:inset 0 0 0 1px #555}
 nav [data-key=enter]{color:#ffb295;background:#33231e}
 nav [data-key=left],nav [data-key=right]{font-size:21px}
 [hidden]{display:none!important}
@@ -34,10 +37,9 @@ nav [data-key=left],nav [data-key=right]{font-size:21px}
 #pair{background:#191919;padding:12px;font-size:15px;border-radius:10px}
 #mouse{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
 #pad{flex:1;display:grid;place-content:center;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;border-radius:18px;background:radial-gradient(#252525 1px,transparent 1px) 0 0/18px 18px,#101010;color:#aaa;text-align:center;line-height:2;font-size:14px}
-#pad.active{background-color:#191716}
 #clicks{display:flex;gap:8px}
 #clicks button{flex:1;background:#1c1c1e;color:#ddd;border-radius:12px;min-height:54px}
-#clicks button:active{background:#414145}
+#clicks button:active{box-shadow:inset 0 0 0 1px #555}
 #mouse:not([hidden]) + footer #clear,#mouse:not([hidden]) + footer #send{display:none}
 #mouse:not([hidden]) + footer{border:0;justify-content:center;padding:0;min-height:18px}
 footer{border-top:1px solid #232323;padding-top:10px}

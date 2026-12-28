@@ -21,6 +21,7 @@ class FloatingMic(QWidget):
         self.state = state
         self.status = None
         self.anchor = None
+        self.phone_press = False
         self.dragging = False
         self.pending = QTimer(self)
         self.pending.setSingleShot(True)
@@ -40,7 +41,11 @@ class FloatingMic(QWidget):
             screen.availableGeometryChanged.connect(self.place)
 
     def nativeEvent(self, kind, message):
-        if wintypes.MSG.from_address(int(message)).message == 0x21:  # WM_MOUSEACTIVATE
+        msg = wintypes.MSG.from_address(int(message)).message
+        if msg in (0x201, 0x203):  # WM_LBUTTONDOWN, WM_LBUTTONDBLCLK
+            from native import PHONE_MOUSE_TAG
+            self.phone_press = ctypes.windll.user32.GetMessageExtraInfo() == PHONE_MOUSE_TAG
+        if msg == 0x21:  # WM_MOUSEACTIVATE
             return True, 3  # MA_NOACTIVATE, still deliver the click
         return super().nativeEvent(kind, message)
 
@@ -119,7 +124,11 @@ class FloatingMic(QWidget):
         if self.status in ("busy", "offline"):
             QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
             return
-        self.pending.start()
+        if self.phone_press:
+            self.pending.start()
+        else:
+            self.toggle()
+            QTimer.singleShot(100, self.refresh)
 
     def confirm_click(self):
         if not self.isVisible() or self.anchor is not None or self.state() != self.status:

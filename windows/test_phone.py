@@ -79,6 +79,7 @@ class PhoneTests(unittest.TestCase):
                 self.assertEqual(count, len(expected))
                 self.assertEqual([e.data.mi.flags for e in events], expected)
                 self.assertTrue(all(e.type == 0 for e in events))
+                self.assertTrue(all(e.data.mi.extra == native.PHONE_MOUSE_TAG for e in events))
                 if action == "scroll":
                     self.assertEqual(events[0].data.mi.data, (-120) & 0xffffffff)
             user.SendInput.reset_mock()
@@ -115,6 +116,27 @@ class PhoneTests(unittest.TestCase):
             app.phone_input({"key": "enter"}, str)
             user.SendInput.assert_not_called()
             copy.assert_not_called()
+
+    def test_backspace_repeats_stop_at_focus_change_or_timeout(self):
+        with (patch.object(app, "_backspace_hold", None),
+              patch.object(app.native, "focus", return_value=1) as focus,
+              patch.object(app.native, "ready", return_value=True),
+              patch.object(app.native, "phone_key", return_value="pressed") as press,
+              patch.object(app.time, "monotonic", return_value=5) as clock):
+            def send(key):
+                return app.phone_input({"key": key}, str)
+            token = send("backspaceStart")
+            self.assertTrue(token.startswith("repeat:"))
+            self.assertEqual(send(token), token)
+            press.assert_called_with(1, "backspace")
+            focus.return_value = 2
+            self.assertEqual(send(token), "focus")
+            focus.return_value = 1
+            self.assertEqual(send(token), "focus")
+            second = send("backspaceStart")
+            clock.return_value = 7
+            self.assertEqual(send(second), "focus")
+            self.assertEqual(press.call_count, 3)
 
     def test_no_focus(self):
         with patch.object(app.native, "focus", return_value=None), patch.object(app, "copy_result") as copy:

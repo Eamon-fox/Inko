@@ -150,6 +150,27 @@ def restore_clipboard(saved, revision):
         return
 
 
+_backspace_hold = None
+
+
+def phone_backspace(target, command):
+    """Accept repeats only for the same short-lived press and focused editor."""
+    global _backspace_hold
+    now = time.monotonic()
+    previous, _backspace_hold = _backspace_hold, None
+    if command == "backspaceStart":
+        token = "repeat:" + os.urandom(16).hex()
+    elif previous and previous[0] == command and previous[1] == target and now < previous[2]:
+        token = command
+    else:
+        return "focus"
+    result = native.phone_key(target, "backspace")
+    if result != "pressed":
+        return result
+    _backspace_hold = (token, target, now + 1.25)
+    return token
+
+
 def phone_input(value, done):
     """Use the global Inko shortcut even when stopping outside an editor."""
     if isinstance(value, dict) and "pointer" in value:
@@ -161,7 +182,10 @@ def phone_input(value, done):
     if not target or not native.ready(target):
         return done("focus")
     if isinstance(value, dict):
-        return done(native.phone_key(target, value["key"]))
+        name = value["key"]
+        if name == "backspaceStart" or name.startswith("repeat:"):
+            return done(phone_backspace(target, name))
+        return done(native.phone_key(target, name))
     text = value
     prior = field_text(target)
     if prior is None:

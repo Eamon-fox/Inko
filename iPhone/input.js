@@ -27,12 +27,17 @@ size();
 
 let busy=false, composing=false, online=false, undo='', timer, checking=false;
 let moving=false, motion=[], lastMove=0, gesture=null, generation=0;
+const erase=$('[data-key="backspace"]');
+let hold=null, misses=0;
 function refresh() {
+  send.toggleAttribute('data-empty',!box.value.trim());
+  clear.toggleAttribute('data-empty',!(undo || box.value));
   const blocked=busy || composing || !online || moving;
   share.disabled=generating;
   send.disabled = blocked || !box.value.trim();
   for(const button of keys)
-    button.disabled = button.dataset.key==='rightAlt' ? busy || !online || moving : blocked;
+    button.disabled = (button===erase && hold) ? false :
+      button.dataset.key==='rightAlt' ? busy || !online || moving : blocked;
   for(const button of clicks) button.disabled = busy || !online;
   clear.disabled = busy || !(undo || box.value);
 }
@@ -99,6 +104,9 @@ async function exchange(secret, target, payload, next=false) {
   return next?{result,challenge:response.challenge}:result;
 }
 function connected(ok,label) {
+  // A brief handoff between desktop polls should not flash the pairing panel.
+  if(!ok && online && !claiming && ++misses<2) return;
+  misses=0;
   online=ok;
   share.hidden=standalone || !ok;
   pair.hidden=ok || claiming;
@@ -218,17 +226,70 @@ async function transmit(button) {
   if(!action && bytes(text).length>32000) {note.textContent='文字过长，请分段';return}
   busy=true;
   refresh();
-  note.textContent=action?'按键中…':'输入中…';
   try {
     const target=await status(key);
     if(!target.challenge) {note.textContent='电脑未连接';return}
     const result=await exchange(key,target,action?{key:action}:{text});
-    note.textContent=({offline:'请打开电脑 Inko',pressed:action==='rightAlt'?'已按右 Alt':'已按 '+button.textContent,ok:'已输入',focus:'请点击输入框',busy:'电脑忙',expired:'已超时',long:'请分段输入'})[result] || '请核对电脑';
+    note.textContent=({offline:'请打开电脑 Inko',pressed:action==='rightAlt'?'已按右 Alt':'',ok:'已输入',focus:'请点击输入框',busy:'电脑忙',expired:'已超时',long:'请分段输入'})[result] || '请核对电脑';
     if(!action && result==='ok' && box.value===text && !composing) empty();
   } catch {note.textContent='请核对电脑'}
   finally {busy=false;refresh();setTimeout(check,400)}
 }
 for(const button of [send,...keys]) button.onclick=()=>transmit(button);
+// Send discrete, acknowledged presses. The desktop never holds a key down.
+function stopErase(e) {
+  if(!hold || (e?.pointerId!=null && e.pointerId!==hold.id)) return;
+  const old=hold;
+  hold=null;
+  old.wake?.();
+}
+function waitErase(h,ms) {
+  return new Promise(resolve=>{
+    const timer=setTimeout(resolve,Math.max(0,ms));
+    h.wake=()=>{clearTimeout(timer);resolve()};
+  });
+}
+erase.onpointerdown=async e=>{
+  e.preventDefault();
+  if(!e.isPrimary || e.button!==0 || erase.disabled || busy || hold) return;
+  erase.setPointerCapture(e.pointerId);
+  const h=hold={id:e.pointerId};
+  busy=true;
+  nextTarget=null;
+  refresh();
+  const key=load('key');
+  let command='backspaceStart', first=true;
+  try {
+    let target=await status(key);
+    do {
+      if(!target.challenge || document.hidden) {note.textContent='电脑未连接';break}
+      const started=performance.now();
+      const {result,challenge}=await exchange(key,target,{key:command},true);
+      if(!/^repeat:[0-9a-f]{32}$/.test(result)) {
+        note.textContent=result==='focus'?'退格已停止，请检查焦点':'请核对电脑';
+        break;
+      }
+      if(first) note.textContent='';
+      if(hold!==h) break;
+      await waitErase(h,(first?420:85)-(performance.now()-started));
+      if(hold!==h || document.hidden || composing) break;
+      command=result;
+      first=false;
+      target=challenge?{room:target.room,challenge}:await status(key);
+    } while(hold===h);
+  } catch {note.textContent='退格已停止，请检查连接'}
+  finally {stopErase();busy=false;refresh()}
+};
+erase.onclick=e=>{if(e.detail===0 && !e.pointerType) transmit(erase)};
+erase.onpointermove=e=>{
+  const r=erase.getBoundingClientRect();
+  if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) stopErase(e);
+};
+for(const name of ['pointerup','pointercancel','lostpointercapture'])
+  erase.addEventListener(name,stopErase);
+erase.oncontextmenu=e=>e.preventDefault();
+for(const name of ['blur','pagehide']) window.addEventListener(name,stopErase);
+document.addEventListener('visibilitychange',stopErase);
 let nextTarget=null;
 function cancelMotion() {
   nextTarget=null;
