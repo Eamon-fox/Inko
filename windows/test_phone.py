@@ -23,20 +23,21 @@ class PhoneTests(unittest.TestCase):
             return base64.b64encode(iv + AESGCM(key).encrypt(
                 iv, json.dumps(body).encode(), ("in:"+challenge).encode()))
 
-        packet = seal(text="  中\n  文🦊", ts=time.time()*1000)
-        self.assertEqual(phone.receive(key, challenge, packet, True), "  中\n  文🦊")
+        deadline = time.monotonic() + 6
+        packet = seal(text="  中\n  文🦊", ts=(time.time()+65)*1000)
+        self.assertEqual(phone.receive(key, challenge, packet, True, deadline), "  中\n  文🦊")
         with self.assertRaises(InvalidTag):
-            phone.receive(key, secrets.token_hex(16), packet, True)
+            phone.receive(key, secrets.token_hex(16), packet, True, deadline)
         with self.assertRaises(InvalidTag):
-            phone.receive(os.urandom(32), challenge, packet, True)
-        self.assertIsNone(phone.receive(key, challenge, seal(text="old", ts=0), True))
+            phone.receive(os.urandom(32), challenge, packet, True, deadline)
+        self.assertIsNone(phone.receive(key, challenge, packet, True, time.monotonic()-1))
         with self.assertRaises(KeyError):
-            phone.receive(key, challenge, packet, False)
+            phone.receive(key, challenge, packet, False, deadline)
         new = os.urandom(32)
-        pair = seal(pair=new.hex(), ts=time.time()*1000)
-        self.assertEqual(phone.receive(key, challenge, pair, False), new)
+        pair = seal(pair=new.hex())
+        self.assertEqual(phone.receive(key, challenge, pair, False, deadline), new)
         with self.assertRaises(KeyError):
-            phone.receive(key, challenge, pair, True)
+            phone.receive(key, challenge, pair, True, deadline)
 
     def test_no_focus(self):
         with patch.object(app.native, "focus", return_value=None), patch.object(app, "copy_result") as copy:

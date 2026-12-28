@@ -57,7 +57,7 @@ def install(app, token):
             waiter = asyncio.get_running_loop().create_future()
             active = (room, challenge, waiter)
             try:
-                return reply(await asyncio.wait_for(asyncio.shield(waiter), 22))
+                return reply(await asyncio.wait_for(asyncio.shield(waiter), 5))
             except asyncio.TimeoutError:
                 return reply(None)
             finally:

@@ -72,7 +72,7 @@ async function exchange(secret, target, payload) {
   const aes=crypto.subtle;
   const key=await aes.importKey('raw',raw(secret),'AES-GCM',false,['encrypt','decrypt']);
   const iv=random(12), id=target.challenge;
-  const body=bytes(JSON.stringify({...payload,ts:Date.now()}));
+  const body=bytes(JSON.stringify(payload));
   const cipher=await aes.encrypt({name:'AES-GCM',iv,additionalData:bytes('in:'+id)},key,body);
   const packet=btoa(String.fromCharCode(...iv,...new Uint8Array(cipher)));
   const ack=Uint8Array.from(atob(await post('send',{...target,packet})),c=>c.charCodeAt(0));

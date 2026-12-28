@@ -30,11 +30,13 @@ def read(path):
     return json.loads(win32crypt.CryptUnprotectData(path.read_bytes(), None, None, None, 1)[1])
 
 
-def receive(key, challenge, packet, paired):
+def receive(key, challenge, packet, paired, deadline):
     data = base64.b64decode(packet, validate=True)
     plain = AESGCM(key).decrypt(data[:12], data[12:], ("in:"+challenge).encode())
     body = json.loads(plain)
-    if abs(time.time() - body["ts"]/1000) > 6:
+    # The phone clock can differ by minutes. One nonce per bounded poll,
+    # with the entire request lifetime measured on this desktop.
+    if time.monotonic() > deadline:
         return None
     if not paired:
         new = bytes.fromhex(body["pair"])
@@ -79,14 +81,15 @@ class Phone(QObject):
                     key = bytes.fromhex(config["key"])
                     challenge = secrets.token_hex(16)
                     target = dict(room=hashlib.sha256(key).hexdigest(), challenge=challenge)
+                    deadline = time.monotonic() + 6
                     packet = post("listen", target)
                     if not packet or stop.is_set():
                         continue
-                    value = receive(key, challenge, packet, config["paired"])
+                    value = receive(key, challenge, packet, config["paired"], deadline)
                     result = "expired"
                     if value is not None:
                         reply = queue.Queue()
-                        self.incoming.emit((stop, time.monotonic()+2, value, reply))
+                        self.incoming.emit((stop, min(deadline, time.monotonic()+2), value, reply))
                         result = reply.get(timeout=5)
                         if result == "paired":
                             config.update(key=value.hex(), paired=True)
