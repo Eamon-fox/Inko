@@ -20,6 +20,7 @@ def install(app, token):
         raise ValueError("Missing desktop credential")
     active = None
     pending = {}
+    listening = asyncio.Event()
 
     async def page(req):
         script = req.path.endswith(".js")
@@ -56,6 +57,7 @@ def install(app, token):
                 active[2].set_result(None)
             waiter = asyncio.get_running_loop().create_future()
             active = (room, challenge, waiter)
+            listening.set()
             try:
                 return reply(await asyncio.wait_for(asyncio.shield(waiter), 5))
             except asyncio.TimeoutError:
@@ -63,6 +65,7 @@ def install(app, token):
             finally:
                 if active and active[2] is waiter:
                     active = None
+                    listening.clear()
         packet = data.get("packet")
         if not isinstance(packet, str) or len(packet) > 60000:
             raise web.HTTPBadRequest()
@@ -77,8 +80,19 @@ def install(app, token):
         future = pending[key] = asyncio.get_running_loop().create_future()
         active[2].set_result(packet)
         active = None
+        listening.clear()
         try:
-            return reply(await asyncio.wait_for(future, 8))
+            ack = await asyncio.wait_for(future, 8)
+            if data.get("next") is True:
+                # A pointer stream can reuse the next poll's nonce without
+                # another phone round trip. Never hold an undelivered action.
+                try:
+                    await asyncio.wait_for(listening.wait(), .12)
+                except asyncio.TimeoutError:
+                    pass
+                nonce = active[1] if active and active[0] == room else None
+                return reply({"ack": ack, "challenge": nonce})
+            return reply(ack)
         except asyncio.TimeoutError:
             raise web.HTTPGatewayTimeout()
         finally:

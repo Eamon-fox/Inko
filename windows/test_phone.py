@@ -38,6 +38,68 @@ class PhoneTests(unittest.TestCase):
         self.assertEqual(phone.receive(key, challenge, pair, False, deadline), new)
         with self.assertRaises(KeyError):
             phone.receive(key, challenge, pair, True, deadline)
+        self.assertEqual(phone.receive(key, challenge, seal(key="enter"), True, deadline),
+                         {"key": "enter"})
+        for body in ({"key": 13}, {"text": "draft", "key": "enter"}):
+            with self.assertRaises(ValueError):
+                phone.receive(key, challenge, seal(**body), True, deadline)
+        move = {"pointer": "move", "x": 4, "y": -20}
+        self.assertEqual(phone.receive(key, challenge, seal(**move), True, deadline), move)
+        for change in ({"pointer": "drag"}, {"x": 99999}, {"y": True}, {"key": "enter"}):
+            with self.assertRaises(ValueError):
+                phone.receive(key, challenge, seal(**dict(move, **change)), True, deadline)
+
+    def test_pointer(self):
+        native = app.native
+        with (patch.object(native, "focus") as focus,
+              patch.object(native.win32api, "GetAsyncKeyState", return_value=0) as state,
+              patch.object(native, "user") as user):
+            for action, x, y, expected in (("move", -5, 9, [1]), ("left", 0, 0, [2, 4]),
+                                          ("right", 0, 0, [8, 16]), ("scroll", 0, -1, [2048])):
+                user.SendInput.reset_mock()
+                user.SendInput.return_value = len(expected)
+                self.assertEqual(app.phone_input(dict(pointer=action, x=x, y=y), str), "pointer")
+                user.SendInput.assert_called_once()
+                count, events, _ = user.SendInput.call_args.args
+                self.assertEqual(count, len(expected))
+                self.assertEqual([e.data.mi.flags for e in events], expected)
+                self.assertTrue(all(e.type == 0 for e in events))
+                if action == "scroll":
+                    self.assertEqual(events[0].data.mi.data, (-120) & 0xffffffff)
+            user.SendInput.reset_mock()
+            native.phone_pointer("left", 5, 0)
+            state.return_value = 0x8000
+            native.phone_pointer("left", 0, 0)
+            user.SendInput.assert_not_called()
+            focus.assert_not_called()
+
+    def test_keys_are_single_and_scoped(self):
+        target = (100, 101, 102, (103,))
+        native = app.native
+        with (patch.object(native, "focus", return_value=target),
+              patch.object(native.win32api, "GetAsyncKeyState", return_value=0) as state,
+              patch.object(native, "user") as user,
+              patch.object(app, "copy_result") as copy):
+            user.GetForegroundWindow.return_value = 100
+            user.SendInput.return_value = 2
+            for name, code in (("tab", 9), ("enter", 13), ("backspace", 8), ("left", 37), ("right", 39)):
+                user.SendInput.reset_mock()
+                self.assertEqual(app.phone_input({"key": name}, str), "pressed")
+                user.SendInput.assert_called_once()
+                count, events, _ = user.SendInput.call_args.args
+                self.assertEqual(count, 2)
+                flag = int(code in (37, 39))
+                self.assertEqual([(e.data.ki.key, e.data.ki.flags) for e in events],
+                                 [(code, flag), (code, flag | 2)])
+            user.SendInput.reset_mock()
+            app.phone_input({"key": "ctrl+v"}, str)
+            user.GetForegroundWindow.return_value = 999
+            app.phone_input({"key": "enter"}, str)
+            user.GetForegroundWindow.return_value = 100
+            state.return_value = 0x8000
+            app.phone_input({"key": "enter"}, str)
+            user.SendInput.assert_not_called()
+            copy.assert_not_called()
 
     def test_no_focus(self):
         with patch.object(app.native, "focus", return_value=None), patch.object(app, "copy_result") as copy:

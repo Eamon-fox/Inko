@@ -114,6 +114,44 @@ def insert(text, target):
     return bool(delivered)
 
 
+PHONE_KEYS = {"tab": 0x09, "enter": 0x0D, "backspace": 0x08, "left": 0x25, "right": 0x27}
+
+
+def phone_pointer(action, x, y):
+    """Relative motion, wheel or one complete click. No held buttons."""
+    if action == "move":
+        flags = (win32con.MOUSEEVENTF_MOVE,)
+    elif action == "scroll" and x == 0 and abs(y) <= 8:
+        flags = (win32con.MOUSEEVENTF_WHEEL,)
+    elif action in ("left", "right") and x == y == 0:
+        flags = ((win32con.MOUSEEVENTF_LEFTDOWN, win32con.MOUSEEVENTF_LEFTUP) if action == "left"
+                 else (win32con.MOUSEEVENTF_RIGHTDOWN, win32con.MOUSEEVENTF_RIGHTUP))
+    else:
+        return "unknown"
+    if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 16, 17, 18, 91, 92)):
+        return "busy"
+    events = (Input * len(flags))()
+    for event, flag in zip(events, flags):
+        event.data.mi = MI(x, y, 0, flag, 0, 0) if action == "move" else MI(
+            0, 0, y * 120, flag, 0, 0)
+    return "pointer" if user.SendInput(len(flags), events, c.sizeof(Input)) == len(flags) else "unknown"
+
+
+def phone_key(target, name):
+    """One key down/up pair, never a chord, repeat or arbitrary key code."""
+    vk = PHONE_KEYS.get(name)
+    if not vk or not ready(target) or win32api.GetAsyncKeyState(vk) & 0x8000:
+        return "focus"
+    events = (Input * 2)()
+    extended = win32con.KEYEVENTF_EXTENDEDKEY if name in ("left", "right") else 0
+    for event, flags in zip(events, (extended, extended | win32con.KEYEVENTF_KEYUP)):
+        event.type = 1
+        event.data.ki = KI(vk, 0, flags, 0, 0)
+    if user.GetForegroundWindow() != target[0]:
+        return "focus"
+    return "pressed" if user.SendInput(2, events, c.sizeof(Input)) == 2 else "unknown"
+
+
 def paste(target, revision):
     """Submit one Ctrl+V in a single SendInput call. Never retry partial delivery."""
     events = (Input * 4)()

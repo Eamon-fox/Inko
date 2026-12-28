@@ -43,6 +43,16 @@ def receive(key, challenge, packet, paired, deadline):
         if len(new) != 32:
             raise ValueError()
         return new
+    if "pointer" in body:
+        if set(body) != {"pointer", "x", "y"} or body["pointer"] not in ("move", "scroll", "left", "right"):
+            raise ValueError()
+        if any(type(body[k]) is not int or abs(body[k]) > 4096 for k in ("x", "y")):
+            raise ValueError()
+        return body
+    if "key" in body:
+        if set(body) != {"key"} or not isinstance(body["key"], str):
+            raise ValueError()
+        return body
     text = body["text"]
     if not isinstance(text, str) or not text.strip() or "\0" in text or len(text.encode()) > 32000:
         raise ValueError()

@@ -150,11 +150,16 @@ def restore_clipboard(saved, revision):
         return
 
 
-def phone_input(text, done):
-    """Only write to an already focused editor. Never start dictation or history."""
+def phone_input(value, done):
+    """Pointer works across windows. Text and keys require a focused editor."""
+    if isinstance(value, dict) and "pointer" in value:
+        return done(native.phone_pointer(value["pointer"], value["x"], value["y"]))
     target = native.focus()
     if not target or not native.ready(target):
         return done("focus")
+    if isinstance(value, dict):
+        return done(native.phone_key(target, value["key"]))
+    text = value
     prior = field_text(target)
     if prior is None:
         return done("focus")

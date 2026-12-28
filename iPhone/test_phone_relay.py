@@ -32,6 +32,23 @@ class Relay(AioHTTPTestCase):
         await post("ack", dict(target, packet="result"), auth)
         self.assertEqual(await (await sender).json(), "result")
 
+    async def test_next_challenge(self):
+        auth = {"X-Desktop": "x"*64}
+        target = dict(room="a"*64, challenge="b"*32)
+        async def listen(data):
+            return await self.client.post("/input/listen", json=data, headers=auth)
+        listener = asyncio.create_task(listen(target))
+        for _ in range(50):
+            if await (await self.client.post("/input/status", json=target)).json():
+                break
+            await asyncio.sleep(.01)
+        sender = asyncio.create_task(self.client.post("/input/send", json=dict(target, packet="move", next=True)))
+        self.assertEqual(await (await asyncio.wait_for(listener, 2)).json(), "move")
+        await self.client.post("/input/ack", json=dict(target, packet="ok"), headers=auth)
+        second = asyncio.create_task(listen(dict(target, challenge="c"*32)))
+        self.assertEqual(await (await sender).json(), {"ack": "ok", "challenge": "c"*32})
+        second.cancel()
+
 
 if __name__ == "__main__":
     unittest.main()
