@@ -5,7 +5,7 @@ import os
 import secrets
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app
 import phone
@@ -48,6 +48,19 @@ class PhoneTests(unittest.TestCase):
         for change in ({"pointer": "drag"}, {"x": 99999}, {"y": True}, {"key": "enter"}):
             with self.assertRaises(ValueError):
                 phone.receive(key, challenge, seal(**dict(move, **change)), True, deadline)
+
+    def test_dictation_is_bound_to_the_original_target(self):
+        client = Mock()
+        client.deliver = app.phone_input
+        with (patch.object(app.native, "focus", side_effect=[1, 2]),
+              patch.object(app.native, "ready", return_value=True),
+              patch.object(app, "copy_result") as copy):
+            grant = phone.Phone.voice(client, {"voice": "authorize"}, str)
+            self.assertTrue(grant.startswith("voice:"))
+            request = {"voice": grant[6:], "text": "test"}
+            self.assertEqual(phone.Phone.voice(client, request, str), "focus")
+            self.assertEqual(phone.Phone.voice(client, request, str), "expired")
+            copy.assert_not_called()
 
     def test_pointer(self):
         native = app.native

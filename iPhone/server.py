@@ -43,6 +43,8 @@ class BadAudio(Exception):
 def decode(data):
     if data[4:8] == b"ftyp":
         fmt = "mov"
+    elif data[:4] == b"\x1aE\xdf\xa3":
+        fmt = "webm"
     elif data[:4] == b"RIFF" and data[8:12] == b"WAVE":
         fmt = "wav"
     elif data[:4] == b"caff":
@@ -184,6 +186,10 @@ def match(s, actual):
 async def transcribe(req):
     if not match(req.headers.get("X-VoiceInk-Token", ""), TOKEN):
         return error("设备凭据无效", 401)
+    return await transcribe_authorized(req)
+
+
+async def transcribe_authorized(req):
     now = time.monotonic()
     while hits and now - hits[0] > 60:
         hits.popleft()
@@ -304,7 +310,7 @@ def make_app():
     credential = PRIVATE / "input_token"
     if credential.exists():
         from phone_relay import install
-        install(app, credential.read_text().strip())
+        install(app, credential.read_text().strip(), transcribe_authorized)
     return app
 
 

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import unittest
 from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
@@ -8,8 +9,30 @@ from phone_relay import install
 class Relay(AioHTTPTestCase):
     async def get_application(self):
         app = web.Application()
-        install(app, "x"*64)
+        async def transcribe(req):
+            return web.json_response({"text": "test"})
+        install(app, "x"*64, transcribe)
         return app
+
+    async def test_one_dictation_per_desktop_grant(self):
+        auth = {"X-Desktop": "x"*64}
+        target = dict(room="a"*64, challenge="b"*32)
+        ticket = {"X-Inko-Dictation": "valid"}
+        self.assertEqual((await self.client.post("/input/dictate", headers=ticket)).status, 401)
+        listener = asyncio.create_task(self.client.post("/input/listen", json=target, headers=auth))
+        for _ in range(50):
+            if await (await self.client.post("/input/status", json=target)).json():
+                break
+            await asyncio.sleep(.01)
+        sender = asyncio.create_task(self.client.post("/input/send", json=dict(target, packet="authorize")))
+        await asyncio.wait_for(listener, 2)
+        ack = dict(target, packet="sealed", voice=hashlib.sha256(b"valid").hexdigest())
+        self.assertEqual((await self.client.post("/input/ack", json=ack)).status, 403)
+        await self.client.post("/input/ack", json=ack, headers=auth)
+        await sender
+        self.assertEqual((await self.client.post("/input/dictate")).status, 401)
+        self.assertEqual((await self.client.post("/input/dictate", headers=ticket)).status, 200)
+        self.assertEqual((await self.client.post("/input/dictate", headers=ticket)).status, 401)
 
     async def test_live_only(self):
         target = dict(room="0"*64, challenge="1"*32)

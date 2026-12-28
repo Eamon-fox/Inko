@@ -1,4 +1,5 @@
 """Run using the relay venv. The exercise uses an isolated test dictionary and no billable audio."""
+import io
 import json
 import tempfile
 import unittest
@@ -13,6 +14,21 @@ from mobile_hints import MobileHints
 
 
 class MobileTests(unittest.IsolatedAsyncioTestCase):
+    def test_mobile_browser_audio(self):
+        for fmt, codec in (("mp4", "aac"), ("webm", "libopus")):
+            with self.subTest(fmt=fmt):
+                out = io.BytesIO()
+                with server.av.open(out, "w", format=fmt) as container:
+                    stream = container.add_stream(codec, rate=48000)
+                    stream.layout = "mono"
+                    frame = server.av.AudioFrame(format="s16", layout="mono", samples=24000)
+                    frame.sample_rate = 48000
+                    frame.pts = 0
+                    frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+                    for packet in stream.encode(frame) + stream.encode(None):
+                        container.mux(packet)
+                self.assertGreaterEqual(len(server.decode(out.getvalue())), 15000)
+
     def test_message_model(self):
         self.assertEqual(server.message_model(" test-Msg_v1.2 "), "test-Msg_v1.2")
         for invalid in ("", "sk-example", "bad id", "https://example.org"):

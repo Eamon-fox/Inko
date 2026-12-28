@@ -3,6 +3,8 @@ const $ = s => document.querySelector(s);
 const box = $('textarea'), state = $('#state'), send = $('#send'), clear = $('#clear');
 const note = $('#note'), pair = $('#pair'), viewport = window.visualViewport;
 const keys = document.querySelectorAll('[data-key]');
+const alt=$('#alt'), recording=$('#recording'), stopVoice=$('#stopVoice'), cancelVoice=$('#cancelVoice');
+let session=null, generating=false;
 const mode=$('#mode'), mouse=$('#mouse'), pad=$('#pad'), clicks=document.querySelectorAll('[data-click]');
 const share=$('#share'), transfer=$('#transfer'), copy=$('#copy'), code=$('#code');
 const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -28,6 +30,9 @@ let busy=false, composing=false, online=false, undo='', timer, checking=false;
 let moving=false, motion=[], lastMove=0, gesture=null, generation=0;
 function refresh() {
   const blocked=busy || composing || !online || moving;
+  alt.disabled=session ? session.recorder?.state!=='recording' : blocked;
+  mode.disabled=!!session;
+  share.disabled=!!session || generating;
   send.disabled = blocked || !box.value.trim();
   for(const button of keys) button.disabled = blocked;
   for(const button of clicks) button.disabled = busy || !online;
@@ -55,7 +60,7 @@ box.oninput=()=>{
 };
 box.oncompositionstart=()=>{composing=true;refresh()};
 box.oncompositionend=()=>{composing=false;refresh()};
-for (const button of [clear,send,...keys]) button.onpointerdown=e=>e.preventDefault();
+for (const button of [clear,send,alt,stopVoice,cancelVoice,...keys]) button.onpointerdown=e=>e.preventDefault();
 clear.onclick=()=>{
   box.focus();
   if (!undo) return empty();
@@ -143,6 +148,7 @@ function closeTransfer() {
 }
 share.onclick=async()=>{
   if(!transfer.hidden) return closeTransfer();
+  generating=true;
   transfer.hidden=false;
   share.textContent='收起';
   share.disabled=copy.disabled=code.hidden=true;
@@ -158,7 +164,7 @@ share.onclick=async()=>{
     expiry=setTimeout(closeTransfer,120000);
   } catch {
     copy.textContent='生成失败，请收起后重试';
-  } finally {share.disabled=false}
+  } finally {generating=false;share.disabled=!!session}
 };
 copy.onclick=async()=>{
   try {
@@ -220,6 +226,134 @@ async function transmit(button) {
   finally {busy=false;refresh();setTimeout(check,400)}
 }
 for(const button of [send,...keys]) button.onclick=()=>transmit(button);
+function releaseMic(s) {
+  clearInterval(s.timer);
+  s.stream?.getTracks().forEach(track=>track.stop());
+}
+function finishVoice(s,label) {
+  releaseMic(s);
+  if(session!==s) return;
+  session=null;
+  busy=false;
+  recording.hidden=true;
+  $('footer').hidden=false;
+  alt.classList.remove('live');
+  alt.textContent='Alt';
+  note.textContent=label;
+  refresh();
+  setTimeout(check,400);
+}
+function cancelRecording(label) {
+  const s=session;
+  if(!s || s.uploading) return;
+  s.cancelled=true;
+  if(s.recorder?.state==='recording') s.recorder.stop();
+  finishVoice(s,label);
+}
+function stopRecording() {
+  const s=session;
+  if(s?.recorder?.state!=='recording') return;
+  s.stopped=true;
+  s.recorder.stop();
+  releaseMic(s);
+  refresh();
+}
+async function recognize(s) {
+  releaseMic(s);
+  if(s.cancelled || session!==s) return;
+  if(!s.stopped) return finishVoice(s,'录音中断');
+  s.uploading=true;
+  recording.hidden=true;
+  $('footer').hidden=false;
+  alt.classList.remove('live');
+  alt.textContent='Alt';
+  note.textContent='识别中…';
+  const audio=new Blob(s.parts,{type:s.recorder.mimeType});
+  s.parts=[];
+  if(!audio.size || audio.size>16*1024*1024) return finishVoice(s,'录音为空或过大');
+  const key=load('key');
+  let text='', attempted=false;
+  const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),55000);
+  try {
+    const target=await status(key);
+    if(!target.challenge) return finishVoice(s,'电脑未连接');
+    const grant=await exchange(key,target,{voice:'authorize'});
+    if(!/^voice:[0-9a-f]{64}$/.test(grant)) return finishVoice(s,'请检查电脑连接');
+    const ticket=grant.slice(6);
+    const r=await fetch('dictate',{method:'POST',credentials:'omit',cache:'no-store',
+      headers:{'X-Inko-Dictation':ticket},signal:ctrl.signal,body:audio});
+    const result=await r.json();
+    if(!r.ok || !result.text?.trim()) return finishVoice(s,result.error || '没有听清');
+    text=result.text;
+    const direct=!s.hadDraft && !box.value && !composing && !document.hidden && !s.background;
+    box.setRangeText(text,box.selectionStart,box.selectionEnd,'end');
+    box.oninput();
+    if(direct && text.length<=4096) {
+      const current=await status(key);
+      if(current.challenge && box.value===text && !document.hidden && !s.background) {
+        attempted=true;
+        const reply=await exchange(key,current,{voice:ticket,text});
+        if(reply==='ok') {
+          if(box.value===text && !composing) empty();
+          return finishVoice(s,'已输入');
+        }
+        if(reply==='unknown') return finishVoice(s,'请核对电脑');
+      }
+    }
+    if(!mouse.hidden) {mouse.hidden=true;box.hidden=false;mode.textContent='触控板'}
+    finishVoice(s,'已填入手机草稿');
+  } catch {
+    finishVoice(s,attempted?'请核对电脑':text?'已留在草稿':'识别失败，请检查连接');
+  } finally {clearTimeout(timer)}
+}
+async function startVoice() {
+  if(busy || !online || moving) return;
+  if(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    note.textContent='浏览器不支持录音';return;
+  }
+  const s=session={parts:[],hadDraft:!!box.value};
+  busy=true;
+  nextTarget=null;
+  closeTransfer();
+  refresh();
+  note.textContent='正在打开手机麦克风…';
+  try {
+    s.stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+    if(s.cancelled || document.hidden) return finishVoice(s,'已取消');
+    const options={audioBitsPerSecond:48000};
+    const mime=['audio/mp4','audio/webm;codecs=opus'].find(t=>MediaRecorder.isTypeSupported?.(t));
+    if(mime) options.mimeType=mime;
+    const rec=s.recorder=new MediaRecorder(s.stream,options);
+    rec.ondataavailable=e=>{if(e.data.size && !s.cancelled) s.parts.push(e.data)};
+    rec.onstop=()=>recognize(s);
+    rec.onerror=()=>{if(session===s) cancelRecording('录音失败')};
+    rec.start();
+    const start=performance.now();
+    const tick=()=>{
+      const seconds=Math.floor((performance.now()-start)/1000);
+      $('#elapsed').textContent='手机录音 '+String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+      if(seconds>=295) stopRecording();
+    };
+    s.timer=setInterval(tick,250);
+    tick();
+    alt.classList.add('live');
+    alt.textContent='停止';
+    $('footer').hidden=true;
+    recording.hidden=false;
+    refresh();
+  } catch(e) {
+    finishVoice(s,e.name==='NotAllowedError'?'请允许麦克风权限':'无法打开手机麦克风');
+  }
+}
+alt.onclick=()=>session?stopRecording():startVoice();
+stopVoice.onclick=stopRecording;
+cancelVoice.onclick=()=>cancelRecording('已取消');
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden && session) {
+    session.background=true;
+    if(!session.stopped) cancelRecording('切到后台，已取消录音');
+  }
+});
 let nextTarget=null;
 function cancelMotion() {
   nextTarget=null;

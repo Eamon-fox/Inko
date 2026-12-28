@@ -18,7 +18,13 @@ input{flex:none;border-bottom:1px solid #555;font-size:16px}
 button{background:none;border:0;color:#aaa;font:inherit;min-height:46px;padding:0;touch-action:manipulation}
 #send{background:#f49a77;color:#22120c;font-weight:600;border-radius:25px;padding:0 24px}
 button:disabled{opacity:.45}
-nav{display:grid;grid-template-columns:1.2fr 1fr 1fr 1.2fr 1.3fr;gap:6px}
+nav{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 1.1fr 1.3fr;gap:5px}
+#alt{color:#8ed8ba;background:#162920}
+#alt.live{background:#a93730;color:white}
+#recording{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#recording span{color:#f99;font-variant-numeric:tabular-nums}
+#stopVoice{background:#a93730;color:white;border-radius:22px;padding:0 18px}
+@media(max-width:365px){main{padding-inline:10px}nav button{font-size:14px}}
 nav button{background:#1c1c1e;color:#ddd;border-radius:11px;user-select:none;-webkit-user-select:none}
 nav button:active{background:#414145}
 nav [data-key=enter]{color:#ffb295;background:#33231e}
@@ -54,7 +60,9 @@ footer{border-top:1px solid #232323;padding-top:10px}
 <div id="clicks"><button data-click="left">左键</button><button data-click="right">右键</button></div>
 </section>
 <footer><button id="clear">清空</button><span id="note" role="status"></span><button id="send" disabled>输入 ↑</button></footer>
+<div id="recording" hidden><button id="cancelVoice">取消</button><span id="elapsed">手机录音 00:00</span><button id="stopVoice">结束口述</button></div>
 <nav aria-label="电脑按键">
+<button id="alt" disabled aria-label="Alt，使用手机麦克风口述">Alt</button>
 <button disabled data-key="tab">Tab</button>
 <button disabled data-key="left" aria-label="向左">←</button>
 <button disabled data-key="right" aria-label="向右">→</button>

@@ -157,6 +157,10 @@ def phone_input(value, done):
     target = native.focus()
     if not target or not native.ready(target):
         return done("focus")
+    if isinstance(value, dict) and "expected" in value:
+        if target != value["expected"]:
+            return done("focus")
+        value = value["text"]
     if isinstance(value, dict):
         return done(native.phone_key(target, value["key"]))
     text = value

@@ -43,6 +43,14 @@ def receive(key, challenge, packet, paired, deadline):
         if len(new) != 32:
             raise ValueError()
         return new
+    if body == {"voice": "authorize"}:
+        return body
+    if "voice" in body:
+        if set(body) != {"voice", "text"} or not isinstance(body["voice"], str):
+            raise ValueError()
+        if not isinstance(body["text"], str) or not 0 < len(body["text"]) <= 4096 or "\0" in body["text"]:
+            raise ValueError()
+        return body
     if "pointer" in body:
         if set(body) != {"pointer", "x", "y"} or body["pointer"] not in ("move", "scroll", "left", "right"):
             raise ValueError()
@@ -74,6 +82,7 @@ class Phone(QObject):
         self.start()
 
     def start(self):
+        self.dictation = None
         self.stop = threading.Event()
         threading.Thread(target=self.listen, args=(self.config.copy(), self.stop), daemon=True).start()
 
@@ -105,7 +114,10 @@ class Phone(QObject):
                             config.update(key=value.hex(), paired=True)
                     iv = os.urandom(12)
                     cipher = AESGCM(key).encrypt(iv, result.encode(), ("out:"+challenge).encode())
-                    post("ack", dict(target, packet=base64.b64encode(iv+cipher).decode()))
+                    ack = dict(target, packet=base64.b64encode(iv+cipher).decode())
+                    if result.startswith("voice:"):
+                        ack["voice"] = hashlib.sha256(result[6:].encode()).hexdigest()
+                    post("ack", ack)
                 except Exception:
                     # Do not log credentials, plaintext or remote responses. Never retry input.
                     stop.wait(2)
@@ -122,11 +134,28 @@ class Phone(QObject):
                 self.config = config
                 reply.put("paired")
                 self.changed.emit()
+            elif isinstance(value, dict) and "voice" in value:
+                self.voice(value, reply.put)
             else:
                 self.deliver(value, reply.put)
         except Exception:
             if reply.empty():
                 reply.put("unknown")
+
+    def voice(self, value, done):
+        import native
+
+        if value == {"voice": "authorize"}:
+            ticket = secrets.token_hex(32)
+            self.dictation = (ticket, native.focus(), time.monotonic() + 60)
+            return done("voice:" + ticket)
+        current = self.dictation
+        if not current or current[0] != value["voice"]:
+            return done("expired")
+        self.dictation = None
+        if not current[1] or time.monotonic() > current[2]:
+            return done("focus")
+        return self.deliver({"expected": current[1], "text": value["text"]}, done)
 
     def revoke(self):
         config = dict(self.config, key=secrets.token_hex(32), paired=False)
