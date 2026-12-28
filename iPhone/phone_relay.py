@@ -57,8 +57,13 @@ def install(app, token):
         return web.json_response(packet, headers=HEADERS)
 
     async def page(req):
+        if req.path.endswith("/touch.gz"):
+            return web.Response(body=(ROOT / "touch.gz").read_bytes(), headers={
+                "Content-Type": "text/plain; charset=utf-8", "Content-Encoding": "gzip",
+                "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
         script = req.path.endswith(".js")
-        return web.Response(body=(ROOT / ("input.js" if script else "input.html")).read_bytes(),
+        name = "touch.js" if req.path.endswith("/touch.js") else ("input.js" if script else "input.html")
+        return web.Response(body=(ROOT / name).read_bytes(),
                             content_type="application/javascript" if script else "text/html",
                             charset="utf-8", headers=HEADERS)
 
@@ -134,6 +139,8 @@ def install(app, token):
 
     app.router.add_get("/input/", page)
     app.router.add_get("/input/input.js", page)
+    app.router.add_get("/input/touch.js", page)
+    app.router.add_get("/input/touch.gz", page)
     app.router.add_post("/input/invite", handoff)
     app.router.add_post("/input/claim", handoff)
     app.router.add_post("/input/{op:listen|ack|status|send}", exchange)

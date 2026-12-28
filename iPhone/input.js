@@ -4,7 +4,8 @@ const box = $('textarea'), state = $('#state'), send = $('#send'), clear = $('#c
 const note = $('#note'), pair = $('#pair'), viewport = window.visualViewport;
 const keys = document.querySelectorAll('[data-key]');
 let generating=false, lastAlt=-Infinity;
-const mode=$('#mode'), mouse=$('#mouse'), pad=$('#pad'), clicks=document.querySelectorAll('[data-click]');
+const session=null; // Compatibility for the optional touch keyboard.
+const pad=$('#pad');
 const share=$('#share'), transfer=$('#transfer'), copy=$('#copy'), code=$('#code');
 const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const utf = new TextEncoder(), bytes = s => utf.encode(s);
@@ -18,6 +19,7 @@ function save(name, value) {
   else localStorage.removeItem(prefix+name);
 }
 function size() {
+  $('main').classList.toggle('tight',viewport.height<560 || innerHeight-viewport.height>120);
   $('main').style.height = viewport.height+'px';
   $('main').style.top = viewport.offsetTop+'px';
 }
@@ -27,18 +29,32 @@ size();
 
 let busy=false, composing=false, online=false, undo='', timer, checking=false;
 let moving=false, motion=[], lastMove=0, gesture=null, generation=0;
+const settings=$('#learning');
+$('#learn').onclick=()=>settings.showModal();
+$('#close9').onclick=()=>settings.close();
+$('#forget9').onclick=async()=>{
+  if(busy || moving || !online || !confirm('清除这台电脑上的输入学习记录？手机草稿会保留。')) return;
+  settings.close();busy=true;refresh();
+  try{
+    const key=load('key'),target=await status(key);
+    const result=await exchange(key,target,{preview:'',learning:'clear'});
+    note.textContent=result==='cleared'?'已清除':'未确认清除';
+  }catch{note.textContent='未确认清除'}
+  finally{busy=false;refresh()}
+};
 const erase=$('[data-key="backspace"]');
 let hold=null, misses=0;
 function refresh() {
   send.toggleAttribute('data-empty',!box.value.trim());
   clear.toggleAttribute('data-empty',!(undo || box.value));
   const blocked=busy || composing || !online || moving;
+  $('#forget9').disabled=busy || moving || !online;
+  $('#expand').disabled=composing;
   share.disabled=generating;
-  send.disabled = blocked || !box.value.trim();
+  send.disabled = blocked || !(box.value.trim());
   for(const button of keys)
     button.disabled = (button===erase && hold) ? false :
       button.dataset.key==='rightAlt' ? busy || !online || moving : blocked;
-  for(const button of clicks) button.disabled = busy || !online;
   clear.disabled = busy || !(undo || box.value);
 }
 function resetUndo() {
@@ -113,6 +129,7 @@ function connected(ok,label) {
   state.textContent=label || (ok?'● 已连接':'电脑未连接');
   state.className=ok?'online':'';
   refresh();
+
 }
 async function check() {
   if(checking || claiming || busy || moving || document.hidden) return;
@@ -221,7 +238,7 @@ async function transmit(button) {
     if(now-lastAlt<350) return;
     lastAlt=now;
   }
-  if(!action) box.focus();
+  if(!action) box.focus({preventScroll:true});
   const text=box.value, key=load('key');
   if(!action && bytes(text).length>32000) {note.textContent='文字过长，请分段';return}
   busy=true;
@@ -231,7 +248,7 @@ async function transmit(button) {
     if(!target.challenge) {note.textContent='电脑未连接';return}
     const result=await exchange(key,target,action?{key:action}:{text});
     note.textContent=({offline:'请打开电脑 Inko',pressed:action==='rightAlt'?'已按右 Alt':'',ok:'已输入',focus:'请点击输入框',busy:'电脑忙',expired:'已超时',long:'请分段输入'})[result] || '请核对电脑';
-    if(!action && result==='ok' && box.value===text && !composing) empty();
+    if(!action && result==='ok' && box.value===text && !composing) {empty()}
   } catch {note.textContent='请核对电脑'}
   finally {busy=false;refresh();setTimeout(check,400)}
 }
@@ -292,6 +309,19 @@ for(const name of ['blur','pagehide']) window.addEventListener(name,stopErase);
 document.addEventListener('visibilitychange',stopErase);
 let nextTarget=null;
 let lastTap=null,holdTimer,heartbeat;
+const expand=$('#expand');
+expand.onpointerdown=e=>e.preventDefault();
+expand.onclick=()=>{
+  cancelMotion();
+  const large=$('main').classList.toggle('expanded');
+  expand.textContent=large?'打字':'放大';
+  expand.setAttribute('aria-pressed',String(large));
+  if(large) box.blur();
+  else box.focus({preventScroll:true});
+};
+for(const button of document.querySelectorAll('[data-gesture]')){
+  button.onclick=()=>{settings.close();enqueue(button.dataset.gesture)};
+}
 function beginDrag(g){
   if(g!==gesture || g.drag || !g.second || g.n!==1 || !online || busy) return;
   g.drag=true;g.tap=false;
@@ -317,17 +347,8 @@ function cancelMotion() {
   gesture=null;
   pad.classList.remove('active');
 }
-mode.onclick=()=>{
-  cancelMotion();
-  mouse.hidden=!mouse.hidden;
-  box.hidden=!mouse.hidden;
-  mode.textContent=mouse.hidden?'触控板':'打字';
-  note.textContent='';
-  if(mouse.hidden) box.focus();
-  else box.blur();
-};
 function enqueue(pointer,x=0,y=0) {
-  if(busy || !online || mouse.hidden || document.hidden) return;
+  if(busy || !online || document.hidden) return;
   const tail=motion[motion.length-1];
   if(tail && tail.pointer===pointer && (pointer==='move'||pointer==='drag'||pointer==='scroll')) {
     tail.x+=x;
@@ -402,7 +423,6 @@ function scrollEdge(e) {
 for(const name of ['touchstart','touchmove','touchend','touchcancel'])
   rail.addEventListener(name,scrollEdge,{passive:false});
 rail.onpointerdown=rail.oncontextmenu=e=>e.preventDefault();
-for(const button of clicks) button.onclick=()=>enqueue(button.dataset.click);
 pad.onpointerdown=e=>e.preventDefault();
 pad.oncontextmenu=e=>e.preventDefault();
 function touch(e) {
@@ -416,7 +436,44 @@ function touch(e) {
     }
     return;
   }
-  if(e.type==='touchcancel' || n>2) {cancelMotion();return}
+  if(e.type==='touchcancel' || n>3) {cancelMotion();return}
+  if(gesture?.n===3){
+    const g=gesture;
+    for(const p of [...points,...e.changedTouches]){
+      const start=g.origins.get(p.identifier);
+      if(!start || Math.hypot(p.clientX-start.x,p.clientY-start.y)>12) g.tap=false;
+    }
+    if(e.type==='touchstart') g.tap=false;
+    if(n<3 || e.type==='touchstart') g.finished=true;
+    if(!g.finished && now-g.start<1100){
+      const delta=Array.from(points,p=>{
+        const start=g.origins.get(p.identifier);
+        return start?[p.clientX-start.x,p.clientY-start.y]:[0,0];
+      });
+      const [dx,dy]=[0,1].map(i=>delta.reduce((sum,d)=>sum+d[i],0)/3);
+      const horizontal=Math.abs(dx)>Math.abs(dy);
+      const major=horizontal?dx:dy,minor=horizontal?dy:dx;
+      if(Math.abs(major)>=46 && Math.abs(major)>Math.abs(minor)*1.35 &&
+          delta.every(d=>d[horizontal?0:1]*Math.sign(major)>20)){
+        g.finished=true;
+        enqueue(horizontal?(dx<0?'nextWindow':'prevWindow'):(dy<0?'tasks':'desktop'));
+      }
+    }
+    if(!n){
+      if(g.tap && now-g.first<330 && e.type==='touchend') enqueue('recentWindow');
+      gesture=null;pad.classList.remove('active');
+    }
+    return;
+  }
+  if(n===3 && e.type==='touchstart'){
+    const blocked=gesture?.drag || (gesture?.n===2 && !gesture.right && now-gesture.start>200);
+    lastTap=null;endDrag();
+    const first=gesture?.start??now;
+    const tap=!blocked && now-first<190 && (!gesture || (gesture.n===2?gesture.right:gesture.tap));
+    gesture={n:3,start:now,first,tap,finished:blocked,origins:new Map(Array.from(points,p=>[p.identifier,{x:p.clientX,y:p.clientY}]))};
+    pad.classList.add('active');
+    return;
+  }
   // Track each finger, including when one lifts earlier. Never reinterpret
   // the remaining finger as a new single tap or a keyboard press.
   if(gesture?.n===2) {

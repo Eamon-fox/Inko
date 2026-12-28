@@ -1,4 +1,4 @@
-# Inko 手机输入（个人开发版）
+# Inko 手机输入（Windows 个人中继）
 
 从 Windows 的「手机输入」托盘项打开二维码。用 iPhone 相机扫码，在 Safari 中打开并等待「已连接」。把页面添加到主屏幕。在已连接的 Safari 页点「配对主屏幕」和「复制一次性配对码」，打开主屏幕 Inko，粘贴到顶部配对框。如果已显示「已连接」，不必重复操作。
 
@@ -21,7 +21,7 @@
 ## 运行
 
 - 个人配置由部署时在本机生成。用 windows/phone.py 的 store(PROFILE, config) 写入当前用户 DPAPI 加密文件。config 包含带尾斜线的 HTTPS url、和服务端 private/input_token 一致的随机 token、独立的 32 字节随机十六进制 key、初始为 false 的 paired。密钥和地址不随源码分发。
-- Windows 安装 windows/requirements.txt 中依赖后，从 windows 运行 pythonw.exe -E -B -X utf8 app.py --phone-dev。附加 --tray 可收至托盘。与正式版共存时不注册快捷键。全功能源码版用 --phone，先退出独立的手机输入进程和正式版。开发版登录启动快捷方式可从 shell:startup 删除。
+- Windows 0.8.0 起由 Inko 主进程读取当前用户的 `%LOCALAPPDATA%\VoiceInkLab\phone.dat`。已配置时自动接收，未配置时不连接中继。退出 Inko 即停止接收。升级个人开发版时先退出两个独立辅助程序，在同一 Windows 用户下将 `VoiceInkDev\phone.dat` 迁至正式目录，保留配对。不要在启动目录保留旧的独立程序快捷方式。
 - ECS 在原有 aiohttp 服务旁放置 phone_relay.py、input.html 和 input.js。private/input_token 使用独立随机 32 字节十六进制凭据，仅服务用户可读。重启后启用 /input/，沿用现有 HTTPS 代理路径，代理超时应大于 8 秒。不配置凭据则保持原功能。
 - 中继使用 HTTPS 长轮询，一个桌面监听器，只交付给在线监听器。二维码片段含一次性密钥，首次配对后改用手机生成的随机密钥。AES-GCM 分离请求和应答，绑定每次轮询的随机挑战，每次长轮询等待最多 5 秒，电脑用本地单调时钟检查 6 秒有效期，手机和电脑无需对时。电脑端只接受列出的按键和鼠标操作。网页代码和浏览器本地存储的安全依赖 HTTPS 站点及同源脚本可信。解除配对会轮换密钥。
 - 原样写入受目标控件支持能力限制。当前框原文加新文超过 4096 字符时拒绝写入。无焦点、密码框、无法安全回读时保留手机原文。标准 EDIT 直接替换选区，其他控件走一次 Ctrl+V，恢复剪贴板时保留期间用户的新复制。

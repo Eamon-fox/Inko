@@ -12,6 +12,12 @@ def smoke():
         import app
         import hotwords
         import websocket
+        import phone
+        import touch_learning
+        import touch_compare
+        import qrcode
+        import requests
+        from floating_mic import FloatingMic
 
         qt = app.QApplication([])
         app.native.register = lambda hot: True
@@ -20,6 +26,14 @@ def smoke():
         app.sd.query_devices = lambda: []
         app.Main.setup_tray = lambda self: None
         with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "phone.dat"
+            config = dict(url="https://example.invalid/", token="x"*64, key="ab"*32, paired=False)
+            phone.store(path, config)
+            assert phone.read(path) == config
+            assert Path(requests.certs.where()).is_file()
+            qr = qrcode.QRCode()
+            qr.add_data(config["url"])
+            assert qr.get_matrix()
             win = app.Main(Path(folder), test=True)
             win.monitor.stop()
             win.test_key()

@@ -73,6 +73,30 @@ class PhoneTests(unittest.TestCase):
             self.assertEqual(app.phone_input({"key": "paste"}, str), "focus")
             user.SendInput.assert_not_called()
 
+    def test_window_gestures(self):
+        with (patch.object(app.native.win32api, "GetAsyncKeyState", return_value=0),
+              patch.object(app.native, "user") as user):
+            for action, keys in (("tasks", [91, 9]), ("desktop", [91, 68]),
+                                 ("recentWindow", [18, 9])):
+                user.SendInput.return_value = 2 * len(keys)
+                self.assertEqual(app.phone_input(dict(pointer=action, x=0, y=0), str), "pointer")
+                events = user.SendInput.call_args.args[1]
+                self.assertEqual([e.data.ki.key for e in events], keys + keys[::-1])
+                self.assertEqual([e.data.ki.flags & 2 for e in events], [0]*len(keys) + [2]*len(keys))
+
+    def test_window_cycle(self):
+        ring = []
+        step = app.native._window_step
+        self.assertEqual(step(ring, [1, 2, 3], 1, 1), 2)
+        self.assertEqual(step(ring, [2, 1, 3], 2, 1), 3)
+        self.assertEqual(step(ring, [3, 2, 1], 3, -1), 2)
+        self.assertEqual(step(ring, [2, 1, 3], 2, -1), 1)
+        self.assertEqual(step(ring, [1, 2, 3], 1, -1), 3)
+        self.assertEqual(step(ring, [3, 1, 2], 3, 1), 1)
+        self.assertEqual(step(ring, [4, 1, 3], 1, 1), 3)
+        self.assertEqual(step(ring, [3, 4, 1], 3, 1), 4)
+        self.assertIsNone(step(ring, [], 4, 1))
+
     def test_drag_timeout(self):
         def send(action):
             return app.phone_input(dict(pointer=action, x=0, y=0), str)

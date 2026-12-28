@@ -120,6 +120,67 @@ def insert(text, target):
 PHONE_KEYS = {"tab": 0x09, "enter": 0x0D, "backspace": 0x08, "left": 0x25, "right": 0x27}
 
 
+PHONE_GESTURES = {
+    "tasks": (91, 9), "desktop": (91, 68),
+    "recentWindow": (18, 9),
+}
+
+# Owned by the phone receiver's UI thread. Z-order seeds the ring only once.
+_window_ring = []
+
+
+def _phone_windows():
+    found = []
+    def collect(hwnd, _):
+        try:
+            if not win32gui.IsWindowVisible(hwnd) or not win32gui.GetWindowTextLength(hwnd):
+                return
+            style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+            if style & (win32con.WS_EX_TOOLWINDOW | 0x08000000):  # WS_EX_NOACTIVATE
+                return
+            if not (style & win32con.WS_EX_APPWINDOW) and win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+                return
+            if win32gui.GetClassName(hwnd) in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+                return
+            cloaked = wt.DWORD()
+            c.windll.dwmapi.DwmGetWindowAttribute(wt.HWND(hwnd), 14, c.byref(cloaked), c.sizeof(cloaked))
+            if not cloaked.value:
+                found.append(hwnd)
+        except win32gui.error:
+            pass  # Closed during enumeration.
+    win32gui.EnumWindows(collect, None)
+    return found
+
+
+def _window_step(ring, visible, current, step):
+    ring[:] = [hwnd for hwnd in ring if hwnd in visible]
+    ring.extend(hwnd for hwnd in visible if hwnd not in ring)
+    if not ring:
+        return None
+    if current not in ring:
+        return ring[0 if step > 0 else -1]
+    return ring[(ring.index(current) + step) % len(ring)]
+
+
+def cycle_phone_window(step):
+    if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 16, 17, 18, 91, 92)):
+        return "busy"
+    current = user.GetForegroundWindow()
+    visible = _phone_windows()
+    if current and current not in visible:
+        current = win32gui.GetAncestor(current, 3)  # GA_ROOTOWNER for a modal dialog
+    target = _window_step(_window_ring, visible, current, step)
+    if not target or current == target:
+        return "pointer"
+    if win32gui.IsIconic(target):
+        user.ShowWindowAsync(wt.HWND(target), win32con.SW_RESTORE)
+    if not user.SetForegroundWindow(wt.HWND(target)):
+        # Windows may deny foreground activation until it receives an Alt press.
+        if phone_gesture((18,)) != "pointer" or not user.SetForegroundWindow(wt.HWND(target)):
+            return "unknown"
+    return "pointer"
+
+
 def phone_clipboard_key(name):
     key = {"copy": ord("C"), "paste": ord("V")}.get(name)
     window = user.GetForegroundWindow()
@@ -152,6 +213,10 @@ def phone_gesture(keys, window=None):
 
 def phone_pointer(action, x, y):
     """The UI thread tracks ownership of phone drags and releases on timeout."""
+    if action in ("nextWindow", "prevWindow") and x == y == 0:
+        return cycle_phone_window(1 if action == "nextWindow" else -1)
+    if action in PHONE_GESTURES and x == y == 0:
+        return phone_gesture(PHONE_GESTURES[action])
     if action in ("move", "drag"):
         flags = (win32con.MOUSEEVENTF_MOVE,)
     elif action in ("down", "up") and x == y == 0:

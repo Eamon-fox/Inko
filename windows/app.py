@@ -260,9 +260,9 @@ def phone_input(value, done):
     QTimer.singleShot(80, verify)
 
 
-def attach_phone(owner, menu, deliver):
+def attach_phone(owner, menu, deliver, path):
     from phone import Phone
-    owner.phone = Phone(owner, deliver)
+    owner.phone = Phone(owner, deliver, path)
     menu.addAction("手机输入", owner.phone.show)
     QApplication.instance().aboutToQuit.connect(lambda: owner.phone.stop.set())
     QApplication.instance().aboutToQuit.connect(release_phone_drag)
@@ -984,8 +984,13 @@ class Main(QWidget):
         if not self.test:
             from floating_mic import FloatingMic
             self.floating_mic = FloatingMic(self.menu, self.toggle, self.mic_state)
-        if not self.test and "--phone" in sys.argv:
-            attach_phone(self, self.menu, self.receive_phone)
+            profile = HOME / "phone.dat"
+            if profile.is_file():
+                try:
+                    attach_phone(self, self.menu, self.receive_phone, profile)
+                except Exception:
+                    # A damaged or foreign DPAPI profile must never prevent dictation.
+                    self.menu.addAction("手机输入配置不可用").setEnabled(False)
         self.menu.addSeparator()
         self.menu.addAction("退出 Inko", self.quit)
         self.tray.setContextMenu(self.menu)
@@ -1006,6 +1011,8 @@ class Main(QWidget):
         if text == {"key": "rightAlt"} and not self.shutting:
             self.handle_hotkey()
             return done("pressed")
+        if not self.shutting and isinstance(text, dict) and "pointer" in text:
+            return phone_input(text, done)
         if self.session or self.shutting:
             return done("busy")
         self.watcher.cancel()
@@ -1730,7 +1737,7 @@ class Main(QWidget):
 def main():
     import ctypes
 
-    if "--phone-dev" in sys.argv or "--phone" in sys.argv:
+    if "--phone-dev" in sys.argv:
         phone_mutex = win32event.CreateMutex(None, False, "Local\\VoiceInkPhoneDev")
         if win32api.GetLastError() == 183:
             if "--tray" not in sys.argv:
@@ -1746,7 +1753,8 @@ def main():
         tray = QSystemTrayIcon(QIcon(logo()))
         tray.setToolTip("Inko · 手机输入（开发版）")
         menu = QMenu()
-        attach_phone(tray, menu, phone_input)
+        from phone import DEV_PROFILE
+        attach_phone(tray, menu, phone_input, DEV_PROFILE)
         menu.addAction("退出手机输入", app.quit)
         tray.setContextMenu(menu)
         tray.activated.connect(lambda why: tray.phone.show() if why == QSystemTrayIcon.Trigger else None)
@@ -1775,7 +1783,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.7.2")
+    app.setApplicationVersion("0.8.0")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)

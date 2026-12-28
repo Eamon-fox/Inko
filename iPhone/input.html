@@ -29,7 +29,6 @@ nav button:active{box-shadow:inset 0 0 0 1px #555}
 nav [data-key=enter]{color:#ffb295;background:#33231e}
 nav [data-key=left],nav [data-key=right]{font-size:21px}
 [hidden]{display:none!important}
-#mode{color:#f49a77;min-height:40px;padding:0 10px;background:#211914;border-radius:12px}
 #share{font-size:14px;color:#f49a77;min-height:38px}
 #transfer{padding:14px;border-radius:14px;background:#191919;color:#ddd;font-size:15px;line-height:1.55}
 #transfer button{color:#f49a77;width:100%;background:#33231e;border-radius:10px;margin-top:10px}
@@ -37,12 +36,28 @@ nav [data-key=left],nav [data-key=right]{font-size:21px}
 #pair{background:#191919;padding:12px;font-size:15px;border-radius:10px}
 #mouse{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
 #pad{flex:1;display:grid;place-content:center;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;border-radius:18px;background:radial-gradient(#252525 1px,transparent 1px) 0 0/18px 18px,#101010;color:#aaa;text-align:center;line-height:2;font-size:14px}
-#clicks{display:flex;gap:8px}
-#clicks button{flex:1;background:#1c1c1e;color:#ddd;border-radius:12px;min-height:54px}
-#clicks button:active{box-shadow:inset 0 0 0 1px #555}
-#mouse:not([hidden]) + footer #clear,#mouse:not([hidden]) + footer #send{display:none}
-#mouse:not([hidden]) + footer{border:0;justify-content:center;padding:0;min-height:18px}
-footer{border-top:1px solid #232323;padding-top:10px}
+main{padding-inline:12px;gap:8px}
+main.tight{padding-block:5px;gap:5px}
+#pad{min-height:0;overflow:hidden;line-height:1.7;color:#888}
+#pad.dragging{background-color:#261d18;box-shadow:inset 0 0 0 2px #f49a77;color:#fbc1a6}
+header{min-height:34px;gap:7px}
+#learn{font-weight:600;color:#ddd;min-height:34px;font-size:17px}
+#note{flex:1;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#state,#share{white-space:nowrap}
+#expand{color:#f49a77;min-height:38px;font-size:15px;min-width:46px}
+main.expanded footer,main.expanded nav{display:none}
+main.expanded #pad{font-size:16px}
+footer{border-radius:16px;padding:4px 5px 4px 10px;background:#19191c;gap:6px}
+textarea{min-width:0;height:66px;line-height:25px;resize:none}
+.tight textarea{height:48px;padding-block:10px}
+#clear{font-size:13px;min-width:36px}
+#send{min-height:42px;padding:0 14px;border-radius:13px}
+#pair{font-size:16px}
+@media(max-width:365px){#share,#state{font-size:12px}}
+#learning{width:min(90vw,360px);background:#1c1c20;color:#eee;border:1px solid #444;border-radius:18px;padding:20px;line-height:1.55}
+#learning::backdrop{background:#000b}
+#learning button{background:#303036;color:white;margin:5px 0;width:100%;border-radius:12px}
+#learning #forget9{color:#ffa08b}
 #surface{display:flex;flex:1;gap:6px;min-height:0}
 #surface #pad{min-width:0;overflow:hidden;line-height:1.65;font-size:13px}
 #rail{flex:0 0 max(44px,12%);border-radius:15px;background:#161618;display:grid;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -54,22 +69,28 @@ footer{border-top:1px solid #232323;padding-top:10px}
 @media(max-height:410px){#surface #pad{font-size:0}#surface #pad::before{content:"长按右键 · 双击按住拖动";font-size:13px}}
 </style>
 <main>
-<header><b>Inko</b><span role="status" id="state">连接中…</span><button id="share" hidden>配对主屏幕</button><button id="mode">触控板</button></header>
+<header><button id="learn" aria-label="Inko 设置">Inko ﹀</button><span role="status" id="state">连接中…</span><span id="note" role="status"></span><button id="share" hidden>配对主屏幕</button><button id="expand" aria-pressed="false">放大</button></header>
+<dialog id="learning">
+<b>触控板手势</b>
+<p>三指左滑到下一个窗口，右滑到上一个，按固定顺序循环。三指轻点在最近两个窗口间切换。上滑打开任务视图，下滑显示或还原桌面。</p>
+<button data-gesture="tasks">任务视图</button><button data-gesture="desktop">显示或还原桌面</button>
+<p>轻点左键，单指长按或双指轻点右键。轻点两次，第二次按住移动即可拖动。右侧窄条单指滚动，也可双指滚动。</p>
+<p>已停用滑写学习。可清除电脑上留存的滑写记录。</p>
+<button id="forget9">清除历史学习数据</button><button id="close9">完成</button>
+</dialog>
 <section id="transfer" hidden>
 复制后打开主屏幕上的 Inko，粘贴到配对框。配对码仅限本人使用，2 分钟内有效。
 <input id="code" readonly hidden aria-label="一次性配对码">
 <button id="copy" disabled>正在生成…</button>
 </section>
 <input hidden type="password" id="pair" placeholder="粘贴一次性配对码或配对链接" autocomplete="off" autocapitalize="off" spellcheck="false">
-<textarea placeholder="在这里输入文字…" aria-label="输入文字" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
-<section id="mouse" hidden>
+<section id="mouse">
 <div id="surface">
-<div id="pad">轻点左键 · 长按右键<br>双击按住拖动 · 右侧单指滚动</div>
+<div id="pad">轻点左键 · 长按右键<br>双击按住拖动 · 右侧单指滚动<br>三指轻点切回 · 左右滑轮换窗口<br>三指 ↑ 任务视图 · ↓ 桌面</div>
 <div id="rail" aria-label="单指上下滚动"></div>
 </div>
-<div id="clicks"><button data-click="left">左键</button><button data-click="right">右键</button></div>
 </section>
-<footer><button id="clear">清空</button><span id="note" role="status"></span><button id="send" disabled>输入 ↑</button></footer>
+<footer><textarea rows="2" placeholder="轻点这里打字…" aria-label="输入文字"></textarea><button id="clear">清空</button><button id="send" disabled>输入 ↑</button></footer>
 <div id="clipkeys">
 <button disabled data-key="copy" aria-label="电脑复制 Ctrl+C">复制<small>Ctrl+C</small></button>
 <button disabled data-key="paste" aria-label="电脑粘贴 Ctrl+V">粘贴<small>Ctrl+V</small></button>
