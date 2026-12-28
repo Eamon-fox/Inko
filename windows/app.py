@@ -150,6 +150,23 @@ def restore_clipboard(saved, revision):
         return
 
 
+_drag_timer = None
+
+
+def release_phone_drag():
+    global _drag_timer
+    if _drag_timer is None:
+        return "pointer"
+    result = native.phone_pointer("up", 0, 0)
+    if result == "pointer":
+        _drag_timer.stop()
+        _drag_timer.deleteLater()
+        _drag_timer = None
+    else:
+        _drag_timer.start(300)
+    return result
+
+
 _backspace_hold = None
 
 
@@ -174,10 +191,30 @@ def phone_backspace(target, command):
 def phone_input(value, done):
     """Use the global Inko shortcut even when stopping outside an editor."""
     if isinstance(value, dict) and "pointer" in value:
-        return done(native.phone_pointer(value["pointer"], value["x"], value["y"]))
+        global _drag_timer
+        action = value["pointer"]
+        if action == "up":
+            return done(release_phone_drag())
+        if action == "drag" and _drag_timer is None:
+            return done("expired")
+        if action != "drag" and release_phone_drag() != "pointer":
+            return done("busy")
+        result = native.phone_pointer(action, value["x"], value["y"])
+        if action in ("down", "drag") and result == "pointer":
+            if _drag_timer is None:
+                _drag_timer = QTimer(QApplication.instance())
+                _drag_timer.setSingleShot(True)
+                _drag_timer.timeout.connect(release_phone_drag)
+            _drag_timer.start(1600)
+        return done(result)
+    if release_phone_drag() != "pointer":
+        return done("busy")
     if value == {"key": "rightAlt"}:
         from mic_dev import toggle
         return done("pressed" if toggle() else "offline")
+    if isinstance(value, dict) and value.get("key") in ("copy", "paste"):
+        # Like the physical shortcuts, allow selections in read-only views and Explorer.
+        return done(native.phone_clipboard_key(value["key"]))
     target = native.focus()
     if not target or not native.ready(target):
         return done("focus")
@@ -228,6 +265,7 @@ def attach_phone(owner, menu, deliver):
     owner.phone = Phone(owner, deliver)
     menu.addAction("手机输入", owner.phone.show)
     QApplication.instance().aboutToQuit.connect(lambda: owner.phone.stop.set())
+    QApplication.instance().aboutToQuit.connect(release_phone_drag)
 
 
 class Events(QAbstractNativeEventFilter):

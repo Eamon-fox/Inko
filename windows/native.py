@@ -120,10 +120,42 @@ def insert(text, target):
 PHONE_KEYS = {"tab": 0x09, "enter": 0x0D, "backspace": 0x08, "left": 0x25, "right": 0x27}
 
 
+def phone_clipboard_key(name):
+    key = {"copy": ord("C"), "paste": ord("V")}.get(name)
+    window = user.GetForegroundWindow()
+    if not key or not window:
+        return "focus"
+    result = phone_gesture((win32con.VK_CONTROL, key), window)
+    return "pressed" if result == "pointer" else result
+
+
+def phone_gesture(keys, window=None):
+    if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 16, 17, 18, 91, 92, keys[-1])):
+        return "busy"
+    count = len(keys)
+    events = (Input * (2 * count))()
+    for i, key in enumerate(keys + keys[::-1]):
+        flags = win32con.KEYEVENTF_EXTENDEDKEY if key == 91 else 0
+        if i >= count:
+            flags |= win32con.KEYEVENTF_KEYUP
+        events[i].type = 1
+        events[i].data.ki = KI(key, 0, flags, 0, 0)
+    if window is not None and user.GetForegroundWindow() != window:
+        return "focus"
+    sent = user.SendInput(len(events), events, c.sizeof(Input))
+    if 0 < sent < len(events):
+        held = min(sent, len(events) - sent)
+        release = (Input * held)(*events[-held:])
+        user.SendInput(held, release, c.sizeof(Input))
+    return "pointer" if sent == len(events) else "unknown"
+
+
 def phone_pointer(action, x, y):
-    """Relative motion, wheel or one complete click. No held buttons."""
-    if action == "move":
+    """The UI thread tracks ownership of phone drags and releases on timeout."""
+    if action in ("move", "drag"):
         flags = (win32con.MOUSEEVENTF_MOVE,)
+    elif action in ("down", "up") and x == y == 0:
+        flags = (win32con.MOUSEEVENTF_LEFTDOWN if action == "down" else win32con.MOUSEEVENTF_LEFTUP,)
     elif action == "scroll" and x == 0 and abs(y) <= 8:
         flags = (win32con.MOUSEEVENTF_WHEEL,)
     elif action in ("left", "right") and x == y == 0:
@@ -131,11 +163,14 @@ def phone_pointer(action, x, y):
                  else (win32con.MOUSEEVENTF_RIGHTDOWN, win32con.MOUSEEVENTF_RIGHTUP))
     else:
         return "unknown"
-    if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 16, 17, 18, 91, 92)):
+    blocked = () if action == "up" else (2, 16, 17, 18, 91, 92)
+    if action not in ("drag", "up"):
+        blocked = (1,) + blocked
+    if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in blocked):
         return "busy"
     events = (Input * len(flags))()
     for event, flag in zip(events, flags):
-        event.data.mi = MI(x, y, 0, flag, 0, 0) if action == "move" else MI(
+        event.data.mi = MI(x, y, 0, flag, 0, 0) if action in ("move", "drag") else MI(
             0, 0, y * 120, flag, 0, 0)
         event.data.mi.extra = PHONE_MOUSE_TAG
     return "pointer" if user.SendInput(len(flags), events, c.sizeof(Input)) == len(flags) else "unknown"

@@ -46,7 +46,9 @@ def receive(key, challenge, packet, paired, deadline):
     if "voice" in body:
         raise ValueError("Unsupported phone command")
     if "pointer" in body:
-        if set(body) != {"pointer", "x", "y"} or body["pointer"] not in ("move", "scroll", "left", "right"):
+        if set(body) != {"pointer", "x", "y"} or body["pointer"] not in ("move", "scroll", "left", "right", "down", "drag", "up"):
+            raise ValueError()
+        if body["pointer"] not in ("move", "drag", "scroll") and (body["x"] or body["y"]):
             raise ValueError()
         if any(type(body[k]) is not int or abs(body[k]) > 4096 for k in ("x", "y")):
             raise ValueError()

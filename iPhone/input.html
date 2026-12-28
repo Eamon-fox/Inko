@@ -43,6 +43,15 @@ nav [data-key=left],nav [data-key=right]{font-size:21px}
 #mouse:not([hidden]) + footer #clear,#mouse:not([hidden]) + footer #send{display:none}
 #mouse:not([hidden]) + footer{border:0;justify-content:center;padding:0;min-height:18px}
 footer{border-top:1px solid #232323;padding-top:10px}
+#surface{display:flex;flex:1;gap:6px;min-height:0}
+#surface #pad{min-width:0;overflow:hidden;line-height:1.65;font-size:13px}
+#rail{flex:0 0 max(44px,12%);border-radius:15px;background:#161618;display:grid;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#rail::before{content:"";height:min(52%,72px);width:4px;background:#47474c;border-radius:4px}
+#clipkeys{display:flex;gap:6px}
+#clipkeys button{flex:1;border-radius:11px;background:#1c1c1e;color:#ddd;min-height:44px;-webkit-user-select:none;-webkit-touch-callout:none}
+#clipkeys small{font-size:12px;color:#98989e;margin-left:8px}
+#clipkeys button:active{box-shadow:inset 0 0 0 1px #555}
+@media(max-height:410px){#surface #pad{font-size:0}#surface #pad::before{content:"长按右键 · 双击按住拖动";font-size:13px}}
 </style>
 <main>
 <header><b>Inko</b><span role="status" id="state">连接中…</span><button id="share" hidden>配对主屏幕</button><button id="mode">触控板</button></header>
@@ -54,10 +63,17 @@ footer{border-top:1px solid #232323;padding-top:10px}
 <input hidden type="password" id="pair" placeholder="粘贴一次性配对码或配对链接" autocomplete="off" autocapitalize="off" spellcheck="false">
 <textarea placeholder="在这里输入文字…" aria-label="输入文字" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
 <section id="mouse" hidden>
-<div id="pad">单指移动 · 轻点左键<br>双指上下滚动</div>
+<div id="surface">
+<div id="pad">轻点左键 · 长按右键<br>双击按住拖动 · 右侧单指滚动</div>
+<div id="rail" aria-label="单指上下滚动"></div>
+</div>
 <div id="clicks"><button data-click="left">左键</button><button data-click="right">右键</button></div>
 </section>
 <footer><button id="clear">清空</button><span id="note" role="status"></span><button id="send" disabled>输入 ↑</button></footer>
+<div id="clipkeys">
+<button disabled data-key="copy" aria-label="电脑复制 Ctrl+C">复制<small>Ctrl+C</small></button>
+<button disabled data-key="paste" aria-label="电脑粘贴 Ctrl+V">粘贴<small>Ctrl+V</small></button>
+</div>
 <nav aria-label="电脑按键">
 <button id="alt" data-key="rightAlt" disabled aria-label="右 Alt，切换电脑 Inko 口述">Alt</button>
 <button disabled data-key="tab">Tab</button>

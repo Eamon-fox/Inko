@@ -45,9 +45,48 @@ class PhoneTests(unittest.TestCase):
                 phone.receive(key, challenge, seal(**body), True, deadline)
         move = {"pointer": "move", "x": 4, "y": -20}
         self.assertEqual(phone.receive(key, challenge, seal(**move), True, deadline), move)
-        for change in ({"pointer": "drag"}, {"x": 99999}, {"y": True}, {"key": "enter"}):
+        drag = dict(move, pointer="drag")
+        self.assertEqual(phone.receive(key, challenge, seal(**drag), True, deadline), drag)
+        for change in ({"pointer": "invalid"}, {"x": 99999}, {"y": True}, {"key": "enter"}):
             with self.assertRaises(ValueError):
                 phone.receive(key, challenge, seal(**dict(move, **change)), True, deadline)
+
+    def test_copy_paste_in_foreground_without_reading_clipboard(self):
+        with (patch.object(app.native.win32api, "GetAsyncKeyState", return_value=0) as held,
+              patch.object(app.native, "user") as user,
+              patch.object(app.native, "focus") as editor,
+              patch.object(app, "snapshot_clipboard") as clipboard):
+            user.GetForegroundWindow.return_value = 100
+            user.SendInput.return_value = 4
+            for name, vk in (("copy", 67), ("paste", 86)):
+                self.assertEqual(app.phone_input({"key": name}, str), "pressed")
+                events = user.SendInput.call_args.args[1]
+                self.assertEqual([(e.data.ki.key,e.data.ki.flags) for e in events],
+                                 [(17,0),(vk,0),(vk,2),(17,2)])
+            editor.assert_not_called()
+            clipboard.assert_not_called()
+            user.SendInput.reset_mock()
+            held.return_value = 0x8000
+            self.assertEqual(app.phone_input({"key": "paste"}, str), "busy")
+            held.return_value = 0
+            user.GetForegroundWindow.side_effect = [100, 101]
+            self.assertEqual(app.phone_input({"key": "paste"}, str), "focus")
+            user.SendInput.assert_not_called()
+
+    def test_drag_timeout(self):
+        def send(action):
+            return app.phone_input(dict(pointer=action, x=0, y=0), str)
+        with (patch.object(app, "QTimer") as timer, patch.object(app, "_drag_timer", None),
+              patch.object(app.native.win32api, "GetAsyncKeyState", return_value=0) as key,
+              patch.object(app.native, "user") as user):
+            user.SendInput.return_value = 1
+            self.assertEqual(send("drag"), "expired")
+            self.assertEqual(send("down"), "pointer")
+            key.side_effect = lambda k: 0x8000 if k == 1 else 0
+            self.assertEqual(send("drag"), "pointer")
+            timer.return_value.timeout.connect.call_args.args[0]()
+            self.assertEqual(send("drag"), "expired")
+            self.assertEqual([v.args[1][0].data.mi.flags for v in user.SendInput.call_args_list], [2, 1, 4])
 
     def test_remote_alt_uses_desktop_hotkey_without_editor(self):
         import mic_dev

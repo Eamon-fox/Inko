@@ -291,10 +291,29 @@ erase.oncontextmenu=e=>e.preventDefault();
 for(const name of ['blur','pagehide']) window.addEventListener(name,stopErase);
 document.addEventListener('visibilitychange',stopErase);
 let nextTarget=null;
+let lastTap=null,holdTimer,heartbeat;
+function beginDrag(g){
+  if(g!==gesture || g.drag || !g.second || g.n!==1 || !online || busy) return;
+  g.drag=true;g.tap=false;
+  pad.classList.add('dragging');
+  enqueue('down');
+  heartbeat=setInterval(()=>{if(!moving) enqueue('drag')},500);
+}
+function endDrag(){
+  clearTimeout(holdTimer);
+  clearInterval(heartbeat);
+  pad.classList.remove('dragging');
+  if(gesture?.drag){gesture.drag=false;enqueue('up')}
+}
 function cancelMotion() {
+  railFinger=null;
+  lastTap=null;
+  const pendingRelease=motion.some(v=>v.pointer==='up');
   nextTarget=null;
   generation++;
   motion=[];
+  endDrag();
+  if(pendingRelease && !motion.length) enqueue('up');
   gesture=null;
   pad.classList.remove('active');
 }
@@ -310,10 +329,10 @@ mode.onclick=()=>{
 function enqueue(pointer,x=0,y=0) {
   if(busy || !online || mouse.hidden || document.hidden) return;
   const tail=motion[motion.length-1];
-  if(tail && tail.pointer===pointer && (pointer==='move'||pointer==='scroll')) {
+  if(tail && tail.pointer===pointer && (pointer==='move'||pointer==='drag'||pointer==='scroll')) {
     tail.x+=x;
     tail.y+=y;
-  } else if(motion.length<5) {
+  } else if(motion.length<5 || pointer==="up") {
     motion.push({pointer,x,y,at:performance.now()});
   }
   if(!moving) pump();
@@ -325,7 +344,7 @@ async function pump() {
   try {
     while(motion.length && epoch===generation) {
       const kind=motion[0].pointer;
-      if(kind==='move'||kind==='scroll') {
+      if(kind==='move'||kind==='drag'||kind==='scroll') {
         const wait=lastMove+50-performance.now();
         if(wait>0) await delay(wait);
         lastMove=performance.now();
@@ -357,45 +376,124 @@ async function pump() {
     if(motion.length) pump();
   }
 }
+// Touch events keep the original target even when the finger crosses the boundary.
+const rail=$('#rail');
+let railFinger=null;
+function scrollEdge(e) {
+  e.preventDefault();
+  if(e.type==='touchcancel' || e.touches.length!==1 || gesture) {
+    railFinger=null;
+    if(gesture) cancelMotion();
+    return;
+  }
+  const point=e.touches[0];
+  if(e.type==='touchstart') {
+    lastTap=null;
+    railFinger={id:point.identifier,y:point.clientY};
+    return;
+  }
+  if(!railFinger || point.identifier!==railFinger.id || e.type!=='touchmove') return;
+  const ticks=Math.trunc((point.clientY-railFinger.y)/30);
+  if(ticks) {
+    railFinger.y+=ticks*30;
+    enqueue('scroll',0,ticks);
+  }
+}
+for(const name of ['touchstart','touchmove','touchend','touchcancel'])
+  rail.addEventListener(name,scrollEdge,{passive:false});
+rail.onpointerdown=rail.oncontextmenu=e=>e.preventDefault();
 for(const button of clicks) button.onclick=()=>enqueue(button.dataset.click);
+pad.onpointerdown=e=>e.preventDefault();
 pad.oncontextmenu=e=>e.preventDefault();
 function touch(e) {
   e.preventDefault();
   const points=e.touches, n=points.length, now=performance.now();
+  if(railFinger) {cancelMotion();return}
+  if(gesture?.held) {
+    if(!n || e.type==='touchcancel') {
+      gesture=null;
+      pad.classList.remove('active');
+    }
+    return;
+  }
   if(e.type==='touchcancel' || n>2) {cancelMotion();return}
+  // Track each finger, including when one lifts earlier. Never reinterpret
+  // the remaining finger as a new single tap or a keyboard press.
+  if(gesture?.n===2) {
+    const g=gesture;
+    if(e.type==='touchstart') {cancelMotion();return}
+    for(const p of [...points,...e.changedTouches]){
+      const start=g.origins.get(p.identifier);
+      if(!start || Math.hypot(p.clientX-start.x,p.clientY-start.y)>9) g.right=false;
+    }
+    if(n<2){
+      if(n===0){
+        if(g.right && now-g.start<320 && e.type==='touchend') enqueue('right');
+        gesture=null;
+        pad.classList.remove('active');
+      }
+      return;
+    }
+  }
   if(!n) {
     const end=e.changedTouches[0];
-    if(gesture?.tap && now-gesture.start<280 && e.type==='touchend' && end &&
-       Math.hypot(end.clientX-gesture.x,end.clientY-gesture.y)<5) enqueue('left');
+    if(gesture?.tap && e.type==='touchend' && end &&
+       Math.hypot(end.clientX-gesture.x,end.clientY-gesture.y)<8) {
+      const elapsed=now-gesture.start;
+      if(elapsed<280){
+        enqueue('left');
+        lastTap=gesture.second?null:{x:end.clientX,y:end.clientY,time:now};
+      }
+    }
+    endDrag();
     gesture=null;
     pad.classList.remove('active');
     return;
   }
   const x=points[0].clientX, y=n===2?(points[0].clientY+points[1].clientY)/2:points[0].clientY;
   if(e.type==='touchstart') {
-    gesture={x,y,n,start:now,time:now,tap:n===1,dy:0};
+    const first=gesture;
+    const second=n===1 && lastTap && now-lastTap.time<340 && Math.hypot(x-lastTap.x,y-lastTap.y)<44;
+    lastTap=null;
+    endDrag();
+    const g=gesture={x,y,n,start:now,time:now,tap:n===1,dy:0,second};
+    if(second) holdTimer=setTimeout(()=>beginDrag(g),180);
+    else if(n===1 && online && !busy) holdTimer=setTimeout(()=>{
+      if(gesture!==g || !g.tap || g.drag || document.hidden) return;
+      g.held=true;
+      g.tap=false;
+      enqueue('right');
+    },500);
+    if(n===2){
+      gesture.origins=new Map(Array.from(points,p=>[p.identifier,{x:p.clientX,y:p.clientY}]));
+      gesture.start=first?.start??now;
+      gesture.right=!busy && (first?first.tap && now-first.start<=150:e.changedTouches.length===2);
+    }
     pad.classList.add('active');
     return;
   }
   const g=gesture;
-  if(!g || n!==g.n) {gesture=null;return}
+  if(!g || n!==g.n) {cancelMotion();return}
   const dx=x-g.x, dy=y-g.y, dist=Math.hypot(dx,dy);
-  if(g.tap && dist<4) return;
+  if(g.tap && dist<(g.second?4:7)) return;
+  if(g.second && !g.drag) beginDrag(g);
   g.tap=false;
-  if(n===2) {
+  if(n===2 || g.scroll) {
     g.dy+=dy;
     const ticks=Math.trunc(g.dy/36);
-    if(ticks) {enqueue('scroll',0,ticks);g.dy-=ticks*36}
+    if(ticks) {g.right=false;enqueue('scroll',0,ticks);g.dy-=ticks*36}
   } else if(dist) {
     const speed=dist/Math.max(8,now-g.time);
     const gain=1+Math.min(3,speed*1.6);
-    enqueue('move',Math.round(dx*gain),Math.round(dy*gain));
+    enqueue(g.drag?'drag':'move',Math.round(dx*gain),Math.round(dy*gain));
   }
   g.x=x;g.y=y;g.time=now;
 }
 for(const name of ['touchstart','touchmove','touchend','touchcancel'])
   pad.addEventListener(name,touch,{passive:false});
+window.addEventListener('pagehide',cancelMotion);
 document.addEventListener('visibilitychange',cancelMotion);
+
 document.addEventListener('visibilitychange',check);
 window.addEventListener('pageshow',check);
 setInterval(check,6000);
