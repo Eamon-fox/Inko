@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Inko</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:black;color:#eee;font:16px -apple-system,system-ui,sans-serif;color-scheme:dark}
+main{position:absolute;inset:0;padding:max(14px,env(safe-area-inset-top)) 20px max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+b{font-size:21px;letter-spacing:-.6px}
+span{font-size:13px;color:#aaa}
+.online{color:#82c8ac}
+textarea,input{background:none;border:0;outline:none;color:#eee;font:19px/1.6 -apple-system,system-ui,sans-serif;padding:8px 0;resize:none;flex:1;min-height:0;width:100%}
+input{flex:none;border-bottom:1px solid #555;font-size:16px}
+button{background:none;border:0;color:#aaa;font:inherit;min-height:46px;padding:0;touch-action:manipulation}
+#send{background:#f49a77;color:#22120c;font-weight:600;border-radius:25px;padding:0 24px}
+button:disabled{opacity:.45}
+footer{border-top:1px solid #232323;padding-top:10px}
+</style>
+<main>
+<header><b>Inko</b><span role="status" id="state">连接中…</span></header>
+<input hidden type="password" id="pair" placeholder="粘贴电脑上的配对链接" autocomplete="off">
+<textarea placeholder="在这里输入文字…" aria-label="输入文字" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+<footer><button id="clear">清空</button><span id="note" role="status"></span><button id="send" disabled>输入 ↑</button></footer>
+</main>
+<script src="input.js"></script>
+</html>

@@ -301,6 +301,10 @@ def make_app():
     app.router.add_get("/install/app.js", js)
     app.router.add_post("/install/download", download)
     app.router.add_post("/install/setup", download)
+    credential = PRIVATE / "input_token"
+    if credential.exists():
+        from phone_relay import install
+        install(app, credential.read_text().strip())
     return app
 
 

@@ -150,6 +150,54 @@ def restore_clipboard(saved, revision):
         return
 
 
+def phone_input(text, done):
+    """Only write to an already focused editor. Never start dictation or history."""
+    target = native.focus()
+    if not target or not native.ready(target):
+        return done("focus")
+    prior = field_text(target)
+    if prior is None:
+        return done("focus")
+    if len(prior) + len(text) > 4096:
+        return done("long")
+    if native.classic(target):
+        inserted = native.insert(text.replace("\r\n", "\n").replace("\n", "\r\n"), target)
+        return done("ok" if inserted and confirmed(target, prior, text) else "unknown")
+    original = snapshot_clipboard()
+    if original is None or not native.ready(target):
+        return done("focus")
+    revision = copy_result(text)
+    if revision is None:
+        return done("unknown")
+
+    def finish(status):
+        restore_clipboard(original, revision)
+        done(status)
+
+    def verify(index=0):
+        if verified_paste(target, prior, text):
+            finish("ok")
+        elif index == 5:
+            finish("unknown")
+        else:
+            QTimer.singleShot((100, 140, 200, 280, 400)[index], lambda: verify(index+1))
+
+    try:
+        sent = native.paste(target, revision)
+    except Exception:
+        return finish("unknown")
+    if not sent:
+        return finish("focus")
+    QTimer.singleShot(80, verify)
+
+
+def attach_phone(owner, menu, deliver):
+    from phone import Phone
+    owner.phone = Phone(owner, deliver)
+    menu.addAction("手机输入", owner.phone.show)
+    QApplication.instance().aboutToQuit.connect(lambda: owner.phone.stop.set())
+
+
 class Events(QAbstractNativeEventFilter):
     def __init__(self, win):
         super().__init__()
@@ -863,6 +911,8 @@ class Main(QWidget):
         self.menu.addAction("打开 Inko", self.reveal)
         self.menu.addAction("使用诊断", lambda: self.reveal(4))
         self.menu.addAction("历史记录", lambda: self.reveal(1))
+        if not self.test and "--phone" in sys.argv:
+            attach_phone(self, self.menu, self.receive_phone)
         self.menu.addSeparator()
         self.menu.addAction("退出 Inko", self.quit)
         self.tray.setContextMenu(self.menu)
@@ -873,6 +923,12 @@ class Main(QWidget):
         )
         if not self.test:
             self.tray.show()
+
+    def receive_phone(self, text, done):
+        if self.session or self.shutting:
+            return done("busy")
+        self.watcher.cancel()
+        phone_input(text, done)
 
     def switch(self, i):
         if i == 4 and self.session:
@@ -1593,6 +1649,32 @@ class Main(QWidget):
 def main():
     import ctypes
 
+    if "--phone-dev" in sys.argv or "--phone" in sys.argv:
+        phone_mutex = win32event.CreateMutex(None, False, "Local\\VoiceInkPhoneDev")
+        if win32api.GetLastError() == 183:
+            if "--tray" not in sys.argv:
+                hwnd = win32gui.FindWindow(None, "Inko · 手机输入")
+                if hwnd:
+                    win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            return
+    if "--phone-dev" in sys.argv:
+        # Isolated test mode alongside the installed app. No microphone or key hooks.
+        app = QApplication(sys.argv)
+        app.setQuitOnLastWindowClosed(False)
+        app.setStyleSheet(CSS)
+        tray = QSystemTrayIcon(QIcon(logo()))
+        tray.setToolTip("Inko · 手机输入（开发版）")
+        menu = QMenu()
+        attach_phone(tray, menu, phone_input)
+        menu.addAction("退出手机输入", app.quit)
+        tray.setContextMenu(menu)
+        tray.activated.connect(lambda why: tray.phone.show() if why == QSystemTrayIcon.Trigger else None)
+        tray.show()
+        tray.phone.show()
+        if "--tray" in sys.argv:
+            tray.phone.dialog.hide()
+        app.exec()
+        return
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VoiceInk.Desktop")
     mutex = win32event.CreateMutex(None, False, "Local\\VoiceInkLabDesktopV1")
     if win32api.GetLastError() == 183:
