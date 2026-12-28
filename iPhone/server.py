@@ -306,7 +306,8 @@ def make_app():
     credential = PRIVATE / "input_token"
     if credential.exists():
         from phone_relay import install
-        install(app, credential.read_text().strip())
+        from drop import Mailbox
+        install(app, credential.read_text().strip(), Mailbox(PRIVATE / "drop"))
     return app
 
 

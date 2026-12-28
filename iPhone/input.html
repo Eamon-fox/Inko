@@ -68,9 +68,28 @@ textarea{min-width:0;height:66px;line-height:25px;resize:none}
 #clipkeys small{font-size:12px;color:#98989e;margin-left:8px}
 #clipkeys button:active{box-shadow:inset 0 0 0 1px #555}
 @media(max-height:410px){#surface #pad{font-size:0}#surface #pad::before{content:"长按右键 · 双击按住拖动";font-size:13px}}
+#drop-show{color:#8ed8ba;min-width:40px;font-size:15px}
+header:has(#share:not([hidden])) #note{display:none}
+@media(max-width:390px){header:has(#share:not([hidden])) #state{display:none}}
+#drop{width:min(94vw,440px);max-height:82dvh;border:1px solid #414145;border-radius:20px;background:#19191c;color:#eee;padding:16px}
+#drop::backdrop{background:#000a}
+#drop button,#drop a{color:#8ed8ba;min-width:42px;text-decoration:none;line-height:44px;text-align:center}
+#drop #drop-send{background:#8ed8ba;color:#15201d;border-radius:12px;width:100%;font-weight:600}
+#drop-list strong{display:block;margin-top:18px;font-size:14px;color:#ccc}
+#drop-list>div{display:flex;gap:4px;align-items:center;padding:8px 0;border-bottom:1px solid #323235}
+#drop-list>div>div{flex:1;overflow-wrap:anywhere;font-size:15px;min-width:0}
+#drop-list button:last-child{color:#aaa}
+#drop-list small,#drop-status{display:block;color:#aaa;font-size:13px;margin-top:6px}
 </style>
 <main>
-<header><button id="learn" aria-label="Inko 设置">Inko ﹀</button><span role="status" id="state">连接中…</span><span id="note" role="status"></span><button id="share" hidden>配对主屏幕</button><button id="expand" aria-pressed="false">放大</button></header>
+<header><button id="learn" aria-label="Inko 设置">Inko ﹀</button><span role="status" id="state">连接中…</span><span id="note" role="status"></span><button id="share" hidden>配对主屏幕</button><button id="drop-show">文件</button><button id="expand" aria-pressed="false">放大</button></header>
+<dialog id="drop" aria-label="文件收发">
+<header><b>文件收发</b><button id="drop-refresh">刷新</button><button id="drop-close">完成</button></header>
+<input hidden multiple type="file" id="drop-file">
+<button id="drop-send">发给电脑</button>
+<p id="drop-status" role="status"></p>
+<div id="drop-list"></div>
+</dialog>
 <dialog id="learning">
 <b>触控板手势</b>
 <p>三指左滑到下一个窗口，右滑到上一个，按固定顺序循环。三指轻点在最近两个窗口间切换。上滑打开任务视图，下滑显示或还原桌面。</p>
@@ -106,4 +125,5 @@ textarea{min-width:0;height:66px;line-height:25px;resize:none}
 </nav>
 </main>
 <script src="input.js"></script>
+<script src="drop.js"></script>
 </html>

@@ -15,7 +15,7 @@ HEADERS = {
 }
 
 
-def install(app, token):
+def install(app, token, mailbox=None):
     if len(token) < 40:
         raise ValueError("Missing desktop credential")
     active = None
@@ -61,6 +61,8 @@ def install(app, token):
             return web.Response(body=(ROOT / "touch.gz").read_bytes(), headers={
                 "Content-Type": "text/plain; charset=utf-8", "Content-Encoding": "gzip",
                 "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
+        if req.path.endswith("/drop.js"):
+            return web.Response(body=(ROOT / "drop.js").read_bytes(), content_type="application/javascript", headers=HEADERS)
         script = req.path.endswith(".js")
         name = "touch.js" if req.path.endswith("/touch.js") else ("input.js" if script else "input.html")
         return web.Response(body=(ROOT / name).read_bytes(),
@@ -92,6 +94,8 @@ def install(app, token):
         if not isinstance(challenge, str) or not re.fullmatch("[0-9a-f]{32}", challenge):
             raise web.HTTPBadRequest()
         if op == "listen":
+            if mailbox:
+                mailbox.bind(room)
             if active:
                 active[2].set_result(None)
             waiter = asyncio.get_running_loop().create_future()
@@ -137,6 +141,10 @@ def install(app, token):
         finally:
             pending.pop(key, None)
 
+    if mailbox:
+        app.cleanup_ctx.append(mailbox.housekeeping)
+        app.router.add_post("/input/drop/{op:list|put|get|delete}", mailbox.handle)
+    app.router.add_get("/input/drop.js", page)
     app.router.add_get("/input/", page)
     app.router.add_get("/input/input.js", page)
     app.router.add_get("/input/touch.js", page)
