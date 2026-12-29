@@ -52,7 +52,39 @@ class Input(c.Structure):
     _fields_ = [("type", wt.DWORD), ("data", Data)]
 
 
-def focus():
+class TerminalTarget(tuple):
+    """The active Windows Terminal pane, for dictation only."""
+
+
+def terminal_element(el, top):
+    pid = wt.DWORD()
+    user.GetWindowThreadProcessId(wt.HWND(top), c.byref(pid))
+    return (el.CurrentControlType == 50020 and el.CurrentClassName == "TermControl"
+            and el.CurrentHasKeyboardFocus and el.CurrentProcessId == pid.value
+            and win32gui.GetClassName(top) == "CASCADIA_HOSTING_WINDOW_CLASS")
+
+
+def terminal_prefix(target):
+    """Read only the bounded range immediately before a collapsed console cursor."""
+    try:
+        el = automation.GetFocusedElement()
+        if (not terminal_element(el, target[0]) or el.CurrentIsPassword
+                or tuple(el.GetRuntimeId() or ()) != target[3] or el.CurrentProcessId != target[2]):
+            return None
+        pat = el.GetCurrentPattern(uia.UIA_TextPatternId)
+        selection = pat.QueryInterface(uia.IUIAutomationTextPattern).GetSelection()
+        if selection.Length != 1:
+            return None
+        cursor = selection.GetElement(0)
+        if cursor.CompareEndpoints(0, cursor, 1) != 0:
+            return None
+        cursor.MoveEndpointByUnit(0, 0, -256)
+        return cursor.GetText(1024)
+    except Exception:
+        return None
+
+
+def focus(*, dictation=False):
     top = user.GetForegroundWindow()
     info = GUI()
     info.cbSize = c.sizeof(info)
@@ -61,6 +93,12 @@ def focus():
     try:
         el = automation.GetFocusedElement()
         if el.CurrentIsPassword or not el.CurrentIsEnabled or el.CurrentIsOffscreen:
+            return None
+        # Terminal exposes its screen as read-only Text, not a writable Value.
+        if dictation and terminal_element(el, top):
+            ident = tuple(el.GetRuntimeId() or ())
+            if ident and user.GetForegroundWindow() == top:
+                return TerminalTarget((top, info.focus, el.CurrentProcessId, ident))
             return None
         # Edit, Custom (including Chromium contenteditable) and Document.
         if el.CurrentControlType not in (50004, 50025, 50030):
@@ -92,7 +130,7 @@ def focus():
 
 
 def ready(target):
-    return bool(target and focus() == target and not any(
+    return bool(target and focus(dictation=isinstance(target, TerminalTarget)) == target and not any(
         win32api.GetAsyncKeyState(k) & 0x8000 for k in (16, 17, 18, 91, 92)
     ))
 

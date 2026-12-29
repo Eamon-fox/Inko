@@ -50,6 +50,8 @@ def duration(secs):
 
 
 def field_text(target):
+    if isinstance(target, native.TerminalTarget):
+        return native.terminal_prefix(target)
     try:
         if native.classic(target):
             element = native.automation.ElementFromHandle(target[1])
@@ -90,6 +92,12 @@ def confirmed(target, before, text):
 
 
 def verified_paste(target, before, text):
+    if isinstance(target, native.TerminalTarget):
+        after = field_text(target)
+        if (after is not None and before is not None and after != before
+                and after.endswith(text) and (before + text).endswith(after)):
+            return target
+        return None
     if confirmed(target, before, text):
         return target
     # A Chromium contenteditable can replace its initially empty Document
@@ -1496,7 +1504,7 @@ class Main(QWidget):
     def finish(self, s, now):
         s.stop = now
         if s.kind == "external":
-            s.target = native.focus()
+            s.target = native.focus(dictation=True)
             s.changed = False
         s.close()
         self.record.setText("  正在识别…")
@@ -1556,9 +1564,12 @@ class Main(QWidget):
             target = None if s.changed or s.overflow else s.target
             if target:
                 try:
-                    if native.ready(target):
+                    terminal = isinstance(target, native.TerminalTarget)
+                    if native.ready(target) and not (terminal and re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", text)):
                         prior = field_text(target)
-                        if native.classic(target):
+                        if terminal and prior is None:
+                            pass  # Selection or no reliable cursor. Leave a manual copy.
+                        elif native.classic(target):
                             attempted = True  # Even a timeout can mean the edit was accepted.
                             ok = native.insert(text, target) and confirmed(target, prior, text)
                         else:
@@ -1606,7 +1617,7 @@ class Main(QWidget):
             elapsed = (time.monotonic() - started) * 1000
             if recipient is not None or index + 1 == len(checks) or elapsed >= checks[-1]:
                 finish(recipient)
-            elif native.focus() != target:
+            elif native.focus(dictation=isinstance(target, native.TerminalTarget)) != target:
                 # Stop reading on focus loss, but allow the pending paste to finish.
                 QTimer.singleShot(math.ceil(checks[-1] - elapsed), finish)
             else:
@@ -1620,7 +1631,7 @@ class Main(QWidget):
 
     def record_result(self, s, text, note, before, ok, copied, blocked, attempted=False):
         total = time.perf_counter() - s.stop
-        if ok and s.kind != "sample":
+        if ok and s.kind != "sample" and not isinstance(s.target, native.TerminalTarget):
             self.hints.remember(text, s.target)
             if s.target and s.context and s.use_words:
                 self.hints.capture_recent(s.target)
@@ -1783,7 +1794,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.8.0")
+    app.setApplicationVersion("0.8.1")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)

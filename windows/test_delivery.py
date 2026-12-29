@@ -295,6 +295,43 @@ class Delivery(unittest.TestCase):
         self.copy.assert_called_once_with(self.text)
         self.assertIn("已复制", self.win.store.history()[0][-1])
 
+    def terminal_stop(self):
+        self.focus.return_value = app.native.TerminalTarget(self.target)
+        s = self.stop()
+        self.focus.assert_called_once_with(dictation=True)
+        return s
+
+    def test_terminal_single_line_once_without_learning_screen(self):
+        s = self.terminal_stop()
+        text = "你好，终端"
+        self.field.side_effect = ["你 > ", "你 > " + text]
+        with patch.object(app, "restore_clipboard") as restore, patch.object(self.win.hints, "remember") as learn:
+            self.win.complete(s, text, "")
+            QTest.qWait(240)
+            restore.assert_called_once()
+            learn.assert_not_called()
+        self.paste.assert_called_once_with(self.target, 23)
+        self.assertIsNone(self.win.session)
+
+    def test_terminal_multiline_is_manual_only(self):
+        self.win.complete(self.terminal_stop(), self.text, "")
+        self.copy.assert_called_once_with(self.text)
+        self.paste.assert_not_called()
+        self.field.assert_not_called()
+
+    def test_terminal_selection_or_no_cursor(self):
+        self.field.return_value = None
+        self.win.complete(self.terminal_stop(), "你好", "")
+        self.copy.assert_called_once()
+        self.paste.assert_not_called()
+
+    def test_terminal_changed_pane(self):
+        s = self.terminal_stop()
+        self.focus.return_value = app.native.TerminalTarget((101, 102, 103, (8,)))
+        self.win.complete(s, "你好", "")
+        self.paste.assert_not_called()
+        self.copy.assert_called_once()
+
     def test_change_after_stop(self):
         s = self.stop()
         self.focus.return_value = (101, 102, 103, (9,))
