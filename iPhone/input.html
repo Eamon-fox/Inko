@@ -76,7 +76,10 @@ header:has(#share:not([hidden])) #note{display:none}
 #drop button,#drop a{color:#8ed8ba;min-width:42px;text-decoration:none;line-height:44px;text-align:center}
 #drop #drop-send{background:#8ed8ba;color:#15201d;border-radius:12px;width:100%;font-weight:600}
 #drop-list strong{display:block;margin-top:18px;font-size:14px;color:#ccc}
-#drop-list>div{display:flex;gap:4px;align-items:center;padding:8px 0;border-bottom:1px solid #323235}
+#drop-list>div{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:8px 0;border-bottom:1px solid #323235}
+#drop-list>div>div:first-child{flex:1 0 100%;white-space:pre-wrap}
+#drop-list>div>button:first-of-type{font-weight:600;padding:0 10px;background:#183129;border-radius:11px}
+#drop-list>div>button:last-child{margin-left:auto}
 #drop-list>div>div{flex:1;overflow-wrap:anywhere;font-size:15px;min-width:0}
 #drop-list button:last-child{color:#aaa}
 #drop-list small,#drop-status{display:block;color:#aaa;font-size:13px;margin-top:6px}
@@ -84,7 +87,7 @@ header:has(#share:not([hidden])) #note{display:none}
 <main>
 <header><button id="learn" aria-label="Inko 设置">Inko ﹀</button><span role="status" id="state">连接中…</span><span id="note" role="status"></span><button id="share" hidden>配对主屏幕</button><button id="drop-show">文件</button><button id="expand" aria-pressed="false">放大</button></header>
 <dialog id="drop" aria-label="文件收发">
-<header><b>文件收发</b><button id="drop-refresh">刷新</button><button id="drop-close">完成</button></header>
+<header><b>文字与文件</b><button id="drop-refresh">刷新</button><button id="drop-close">完成</button></header>
 <input hidden multiple type="file" id="drop-file">
 <button id="drop-send">发给电脑</button>
 <p id="drop-status" role="status"></p>
@@ -125,5 +128,5 @@ header:has(#share:not([hidden])) #note{display:none}
 </nav>
 </main>
 <script src="input.js"></script>
-<script src="drop.js"></script>
+<script src="drop.js?v=3"></script>
 </html>

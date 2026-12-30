@@ -55,26 +55,42 @@
     b.onclick = action;
     return b;
   }
-  async function download(id, name, b) {
-    status.textContent = '下载中…';
+  async function download(id, name, b, shareNow) {
+    status.textContent = '正在准备文件…';
     const data = await open('data:'+id, await request('get',id));
+    if (!dialog.open || !b.isConnected) return;
     const ext = name.split('.').pop().toLowerCase();
     const types = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',heic:'image/heic',
+                   txt:'text/plain',md:'text/markdown',csv:'text/csv',zip:'application/zip',
+                   doc:'application/msword',xls:'application/vnd.ms-excel',ppt:'application/vnd.ms-powerpoint',
+                   docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                   xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                   pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
                    pdf:'application/pdf',webp:'image/webp',gif:'image/gif'};
     const file = new File([data],name,{type:types[ext] || 'application/octet-stream'});
     const link = document.createElement('a');
     link.download = name;
     link.href = URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}));
     urls.push(link.href);
-    link.textContent = '另存';
+    link.textContent = '保存';
     b.after(link);
-    if (navigator.canShare?.({files:[file]})) {
-      b.textContent = '分享';
-      b.onclick = () => navigator.share({files:[file]}).catch(e => {
-        if (e.name!=='AbortError') status.textContent = '请点「另存」保存文件';
-      });
-    } else b.remove();
-    status.textContent = '已解密，请选择保存方式';
+    if (!navigator.share || (navigator.canShare && !navigator.canShare({files:[file]}))) {
+      b.remove();
+      status.textContent = '系统不支持直接分享这种文件，请点「保存」';
+      return;
+    }
+    const share = async () => {
+      try {
+        await navigator.share({files:[file]});
+        status.textContent = '文件仍保留在收发箱中';
+      } catch(e) {
+        status.textContent = e.name==='AbortError' ? '已取消分享' :
+          e.name==='NotAllowedError' ? '文件已准备好，再点一次「分享」' : '分享未完成，可重试或点「保存」';
+      }
+    };
+    b.onclick = share;
+    status.textContent = '文件已准备好，再点一次「分享」';
+    if (shareNow && navigator.userActivation?.isActive !== false) await share();
   }
   const textTag = '\0inko-text-v1\0';
   async function copyText(id, b, label) {
@@ -135,10 +151,16 @@
         detail.textContent = (size<1048576 ? Math.ceil(size/1024)+' KB' : (size/1048576).toFixed(1)+' MB')+
           ' · '+Math.max(1,Math.ceil((expires-Date.now()/1000)/3600))+' 小时后过期';
         label.append(detail);
-        const get = isText ? button('复制全文',()=>copyText(id,get,label))
-                           : button('取件',()=>run(()=>download(id,name,get)));
-        get.style.whiteSpace = 'nowrap';
-        row.append(label,get,button('删除',()=>{
+        row.append(label);
+        if (isText || /\.(txt|md|csv|log|json)$/i.test(name)) {
+          const copy = button('复制全文',()=>copyText(id,copy,label));
+          row.append(copy);
+        }
+        if (!isText) {
+          const share = button(navigator.share ? '分享' : '下载',()=>run(()=>download(id,name,share,!!navigator.share)));
+          row.append(share);
+        }
+        row.append(button('删除',()=>{
           if (!working && confirm('从收发箱删除「'+name+'」？')) run(async()=>{
             await request('delete',id);
             await refresh();
@@ -149,9 +171,23 @@
     }
     status.textContent = failed ? '部分文件无法解密' : rows.length ? '单个文件限 20 MB · 保留 24 小时' : '暂无文件 · 单个文件限 20 MB · 保留 24 小时';
   }
+  const version = document.currentScript.src;
+  async function checkVersion() {
+    try {
+      const response = await fetch(location.pathname,{cache:'no-store',credentials:'omit'});
+      if (!response.ok) return;
+      const src = (await response.text()).match(/<script src="(drop\.js[^"]*)"/)?.[1];
+      if (src && new URL(src,location.href).href!==version) {
+        const update = $('#drop-refresh');
+        update.textContent = '更新页面';
+        update.onclick = () => { if (!working) location.reload(); };
+      }
+    } catch { /* Offline version checks must not block the inbox. */ }
+  }
   $('#drop-show').onclick = () => {
     box.blur();
     dialog.showModal();
+    checkVersion();
     run(refresh);
   };
   $('#drop-close').onclick = () => dialog.close();
