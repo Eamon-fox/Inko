@@ -13,6 +13,8 @@ import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 LIMIT = 20 * 1024**2
+TEXT_TAG = "\0inko-text-v1\0"  # NUL cannot occur in an ordinary filename.
+TEXT_LIMIT = 256 * 1024
 
 
 def credentials():
@@ -56,8 +58,20 @@ class Client:
             data = f.read(LIMIT+1)
         if len(data) > LIMIT:
             raise ValueError("文件超过 20 MiB")
+        return self._put(path.name, data)
+
+    def send_text(self, text):
+        if not isinstance(text, str) or not text.strip() or "\0" in text:
+            raise ValueError("需要非空纯文本")
+        data = text.encode("utf-8")
+        if len(data) > TEXT_LIMIT:
+            raise ValueError("文字超过 256 KiB")
+        preview = " ".join(text.split())
+        return self._put(TEXT_TAG + preview[:32] + ("…" if len(preview)>32 else ""), data)
+
+    def _put(self, name, data):
         item = "p"+secrets.token_hex(16)
-        meta = base64.b64encode(self.seal("name:"+item, path.name.encode())).decode()
+        meta = base64.b64encode(self.seal("name:"+item, name.encode())).decode()
         self.call("put", item, meta, self.seal("data:"+item, data))
         return item
 
@@ -70,6 +84,9 @@ class Client:
                 name = self.open("name:"+item, base64.b64decode(row.pop("meta"))).decode()
             except Exception:
                 continue
+            if item.startswith("p") and name.startswith(TEXT_TAG):
+                row["kind"] = "text"
+                name = "纯文本"
             yield dict(row, name=name, to="iphone" if item[0]=="p" else "computer")
 
     def get(self, item, dest):
@@ -84,6 +101,8 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("list")
     sub.add_parser("send").add_argument("file", type=Path)
+    text = sub.add_parser("text", help="从标准输入读取 UTF-8 纯文本")
+    text.add_argument("--json", action="store_true", help="读取 JSON 字符串，忽略管道附加换行")
     get = sub.add_parser("get")
     get.add_argument("id")
     get.add_argument("destination", type=Path)
@@ -96,6 +115,9 @@ def main():
         print(json.dumps(list(client.files()), ensure_ascii=False))
     elif args.action == "send":
         print(client.send(args.file))
+    elif args.action == "text":
+        raw = sys.stdin.buffer.read().decode("utf-8-sig")
+        print(client.send_text(json.loads(raw) if args.json else raw))
     elif args.action == "get":
         print(client.get(args.id, args.destination), "bytes")
     else:

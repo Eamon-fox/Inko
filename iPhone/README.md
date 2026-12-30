@@ -22,10 +22,14 @@
 电脑端需要 Python、requests 和 cryptography。Windows 另需 pywin32，自动读取当前用户已配对的正式版。Mac 可通过受信任的私有通道单独配置 `~/.config/inko/drop.json`（仅本人可读，内容取自 Windows 端 `iphone.credentials()`，仅包含文件收发所需信息，重新配对后需更新）。不要在日志中输出配置。
 
 ```text
+python iPhone/iphone.py text
+python iPhone/iphone.py text --json
 python iPhone/iphone.py send 文件路径
 python iPhone/iphone.py list
 python iPhone/iphone.py get 文件ID 新文件路径
 python iPhone/iphone.py delete 文件ID
 ```
+
+`text` 从标准输入读取 UTF-8 原文，最多 256 KiB。`text --json` 接受一个 JSON 字符串，适合 PowerShell 管道。正文及预览均加密。手机打开「文件 → 收到」，点「复制全文」即可复制原文，保留换行和空格。系统拒绝时可长按选中的全文复制。普通附件仍用「取件」。
 
 运行 `python iPhone/test_drop.py` 和 `python iPhone/test_phone_relay.py` 验证收发箱及原有键盘中继。

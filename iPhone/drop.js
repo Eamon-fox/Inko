@@ -76,6 +76,43 @@
     } else b.remove();
     status.textContent = '已解密，请选择保存方式';
   }
+  const textTag = '\0inko-text-v1\0';
+  async function copyText(id, b, label) {
+    if (working) return;
+    working = true;
+    status.textContent = '正在复制…';
+    const content = request('get',id).then(data => open('data:'+id,data))
+      .then(data => new TextDecoder('utf-8',{fatal:true}).decode(data));
+    try {
+      // Start the clipboard operation inside the tap, before any await on iOS.
+      if (window.ClipboardItem && navigator.clipboard?.write) {
+        const blob = content.then(text => new Blob([text], {type:'text/plain'}));
+        await navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]);
+      } else {
+        await navigator.clipboard.writeText(await content);
+      }
+      b.textContent = '已复制';
+      status.textContent = '已复制全文，可以直接粘贴';
+      setTimeout(()=>{ b.textContent = '复制全文'; },1800);
+    } catch {
+      try {
+        const text = await content;
+        if (!dialog.open || !label.isConnected) return;
+        let field = label.querySelector('textarea');
+        if (!field) {
+          field = document.createElement('textarea');
+          field.readOnly = true;
+          field.setAttribute('aria-label','文字全文');
+          field.style.cssText = 'display:block;width:100%;height:8em;user-select:text;-webkit-user-select:text';
+          label.append(field);
+        }
+        field.value = text;
+        field.focus();
+        field.select();
+        status.textContent = '系统未允许复制，请长按已选文字复制';
+      } catch { status.textContent = '文字已过期或读取失败，请刷新'; }
+    } finally { working = false; }
+  }
   async function refresh() {
     const rows = await request('list');
     reset();
@@ -92,11 +129,15 @@
         if (!heading.isConnected) list.append(heading);
         const row = document.createElement('div'), label = document.createElement('div');
         const detail = document.createElement('small');
+        const isText = group==='p' && name.startsWith(textTag);
+        if (isText) name = name.slice(textTag.length);
         label.textContent = name;
         detail.textContent = (size<1048576 ? Math.ceil(size/1024)+' KB' : (size/1048576).toFixed(1)+' MB')+
           ' · '+Math.max(1,Math.ceil((expires-Date.now()/1000)/3600))+' 小时后过期';
         label.append(detail);
-        const get = button('取件',()=>run(()=>download(id,name,get)));
+        const get = isText ? button('复制全文',()=>copyText(id,get,label))
+                           : button('取件',()=>run(()=>download(id,name,get)));
+        get.style.whiteSpace = 'nowrap';
         row.append(label,get,button('删除',()=>{
           if (!working && confirm('从收发箱删除「'+name+'」？')) run(async()=>{
             await request('delete',id);

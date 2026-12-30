@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import base64
 from unittest.mock import patch
 
 from aiohttp import web
@@ -11,6 +12,25 @@ from aiohttp.test_utils import AioHTTPTestCase
 
 from drop import Mailbox
 from phone_relay import install
+
+
+class TextTest(unittest.TestCase):
+    def test_encrypted_text_preserves_whitespace_and_hides_preview(self):
+        from iphone import Client, TEXT_TAG
+        client = Client(dict(url="https://example.invalid/", auth="test", secret="ab"*32))
+        text = "  中文😀\r\n\n第二段\t末尾  \n"
+        with patch.object(client, "call") as call:
+            item = client.send_text(text)
+            op, _, meta, cipher = call.call_args.args
+            self.assertEqual(op, "put")
+            self.assertEqual(client.open("data:"+item, cipher), text.encode())
+            self.assertTrue(client.open("name:"+item, base64.b64decode(meta)).decode().startswith(TEXT_TAG))
+            call.return_value = [{"id":item, "meta":meta}]
+            self.assertEqual(list(client.files()), [
+                dict(id=item, kind="text", name="纯文本", to="iphone")])
+            for invalid in ("", "  \n", "a\0b", "x"*262145):
+                with self.assertRaises(ValueError):
+                    client.send_text(invalid)
 
 
 class DropTest(AioHTTPTestCase):
