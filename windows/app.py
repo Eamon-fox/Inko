@@ -9,6 +9,8 @@ import re
 from storage import Store
 from style import *
 import native
+import clipboard_guard, key_guard
+from pointer_guard import PointerGuard
 import win32api, win32event, win32con, win32gui
 import sounddevice as sd
 
@@ -111,74 +113,69 @@ def verified_paste(target, before, text):
 
 
 def clipboard_revision():
-    return native.user.GetClipboardSequenceNumber()
+    return native.user.GetClipboardSequenceNumber() & 0xffffffff
 
 
-def snapshot_clipboard():
-    # Only needed for automatic Ctrl+V. Do not retain window or clipboard data on disk.
-    try:
-        source = QApplication.clipboard().mimeData()
-        saved = QMimeData()
-        remaining = 32 * 1024 * 1024
-        if source is not None:
-            for fmt in source.formats():
-                data = source.data(fmt)
-                remaining -= data.size()
-                if remaining < 0 or data.isNull():
-                    return None
-                saved.setData(fmt, data)
-        return saved
-    except Exception:
-        return None
+def deliver_text(target, text, prior, done, *, deadline, valid, expected):
+    """One attempt. A lost worker reply is not permission to send another paste."""
+    checks = (80, 180, 320, 520, 800, 1200)
+    finished = False
 
+    def prepared(ticket):
+        if finished:
+            return
+        def finish(status, recipient=None, restore=False):
+            nonlocal finished
+            if finished:
+                return
+            finished = True
+            copied = ticket is not None and ticket.revision == clipboard_revision()
+            if ticket is not None:
+                if restore and copied:
+                    def restored(ok):
+                        done(status, recipient, not ok and ticket.revision == clipboard_revision())
+                    return clipboard_guard.restore(ticket, restored)
+                clipboard_guard.discard(ticket)
+            done(status, recipient, copied)
 
-def copy_result(text):
-    try:
-        board = QApplication.clipboard()
-        board.setText(text)
-        revision = clipboard_revision()
-        if board.ownsClipboard() or board.text().replace("\r\n", "\n") == text.replace("\r\n", "\n"):
-            return revision
-    except Exception:
-        pass
-    return None
+        def verify(index=0):
+            if finished:
+                return
+            if not valid():
+                return finish("unknown")
+            recipient = verified_paste(target, prior, text) if prior is not None else None
+            if recipient is not None:
+                return finish("ok", recipient, restore=True)
+            if index + 1 == len(checks) or prior is None:
+                return finish("unknown")
+            if native.focus(dictation=isinstance(target, native.TerminalTarget)) != target:
+                return QTimer.singleShot(checks[-1] - checks[index], lambda: finish("unknown"))
+            QTimer.singleShot(checks[index+1] - checks[index], lambda: verify(index+1))
 
+        def submitted(status):
+            if status in ("focus", "expired", "busy"):
+                return finish(status, restore=True)
+            if not finished:
+                QTimer.singleShot(checks[0] if prior is not None else checks[-1], verify)
 
-def restore_clipboard(saved, revision):
-    if clipboard_revision() != revision:
-        return
-    try:
-        board = QApplication.clipboard()
-        if saved.formats():
-            board.setMimeData(saved)
-        else:
-            board.clear()
-    except Exception:
-        # A clipboard owner may have changed or exited during verification.
-        return
+        if not valid() or time.monotonic() >= deadline:
+            return finish("expired", restore=True)
+        if not native.ready(target):
+            return finish("focus", restore=True)
+        if clipboard_revision() != (ticket.revision if ticket else expected):
+            return finish("busy")
+        if ticket is None and (len(text) > 4096 or not text.isprintable()):
+            return finish("busy")
+        key_guard.submit(target, "paste" if ticket else "unicode",
+                         ticket.revision if ticket else text, submitted, deadline=deadline)
 
-
-_drag_timer = None
-
-
-def release_phone_drag():
-    global _drag_timer
-    if _drag_timer is None:
-        return "pointer"
-    result = native.phone_pointer("up", 0, 0)
-    if result == "pointer":
-        _drag_timer.stop()
-        _drag_timer.deleteLater()
-        _drag_timer = None
-    else:
-        _drag_timer.start(300)
-    return result
+    clipboard_guard.prepare(text, prepared, preserve=True, expected=expected, deadline=deadline)
 
 
 _backspace_hold = None
 
 
-def phone_backspace(target, command):
+def phone_backspace(target, command, done, deadline):
     """Accept repeats only for the same short-lived press and focused editor."""
     global _backspace_hold
     now = time.monotonic()
@@ -188,92 +185,65 @@ def phone_backspace(target, command):
     elif previous and previous[0] == command and previous[1] == target and now < previous[2]:
         token = command
     else:
-        return "focus"
-    result = native.phone_key(target, "backspace")
-    if result != "pressed":
-        return result
-    _backspace_hold = (token, target, now + 1.25)
-    return token
+        return done("focus")
+
+    def pressed(status):
+        global _backspace_hold
+        if status == "pressed" and time.monotonic() < deadline:
+            _backspace_hold = (token, target, time.monotonic() + 1.25)
+            return done(token)
+        return done(status)
+
+    return key_guard.submit(target, "key", "backspace", pressed, deadline=deadline)
 
 
-def phone_input(value, done):
-    """Use the global Inko shortcut even when stopping outside an editor."""
+def phone_input(value, done, *, guard=None, deadline=None, valid=lambda: True):
+    deadline = deadline if deadline is not None else time.monotonic() + 2
+    if time.monotonic() >= deadline or not valid():
+        return done("expired")
     if isinstance(value, dict) and "pointer" in value:
-        global _drag_timer
-        action = value["pointer"]
-        if action == "up":
-            return done(release_phone_drag())
-        if action == "drag" and _drag_timer is None:
-            return done("expired")
-        if action != "drag" and release_phone_drag() != "pointer":
+        if guard is None:
             return done("busy")
-        result = native.phone_pointer(action, value["x"], value["y"])
-        if action in ("down", "drag") and result == "pointer":
-            if _drag_timer is None:
-                _drag_timer = QTimer(QApplication.instance())
-                _drag_timer.setSingleShot(True)
-                _drag_timer.timeout.connect(release_phone_drag)
-            _drag_timer.start(1600)
-        return done(result)
-    if release_phone_drag() != "pointer":
-        return done("busy")
+        return guard.submit(value, done, deadline=deadline)
+    if guard is not None:
+        guard.release()
     if value == {"key": "rightAlt"}:
         from mic_dev import toggle
         return done("pressed" if toggle() else "offline")
     if isinstance(value, dict) and value.get("key") in ("copy", "paste"):
-        # Like the physical shortcuts, allow selections in read-only views and Explorer.
-        return done(native.phone_clipboard_key(value["key"]))
+        window = native.user.GetForegroundWindow()
+        return key_guard.submit(window, "shortcut", value["key"], done, deadline=deadline)
     target = native.focus()
     if not target or not native.ready(target):
         return done("focus")
     if isinstance(value, dict):
         name = value["key"]
         if name == "backspaceStart" or name.startswith("repeat:"):
-            return done(phone_backspace(target, name))
-        return done(native.phone_key(target, name))
+            return phone_backspace(target, name, done, deadline)
+        return key_guard.submit(target, "key", name, done, deadline=deadline)
     text = value
+    expected = clipboard_revision()
     prior = field_text(target)
     if prior is None:
         return done("focus")
     if len(prior) + len(text) > 4096:
         return done("long")
+    if time.monotonic() >= deadline:
+        return done("expired")
     if native.classic(target):
         inserted = native.insert(text.replace("\r\n", "\n").replace("\n", "\r\n"), target)
         return done("ok" if inserted and confirmed(target, prior, text) else "unknown")
-    original = snapshot_clipboard()
-    if original is None or not native.ready(target):
-        return done("focus")
-    revision = copy_result(text)
-    if revision is None:
-        return done("unknown")
-
-    def finish(status):
-        restore_clipboard(original, revision)
-        done(status)
-
-    def verify(index=0):
-        if verified_paste(target, prior, text):
-            finish("ok")
-        elif index == 5:
-            finish("unknown")
-        else:
-            QTimer.singleShot((100, 140, 200, 280, 400)[index], lambda: verify(index+1))
-
-    try:
-        sent = native.paste(target, revision)
-    except Exception:
-        return finish("unknown")
-    if not sent:
-        return finish("focus")
-    QTimer.singleShot(80, verify)
+    return deliver_text(target, text, prior, lambda status, *_: done(status),
+                        valid=valid, deadline=deadline, expected=expected)
 
 
 def attach_phone(owner, menu, deliver, path):
     from phone import Phone
+    owner.pointers = PointerGuard(owner)
     owner.phone = Phone(owner, deliver, path)
     menu.addAction("手机输入", owner.phone.show)
     QApplication.instance().aboutToQuit.connect(lambda: owner.phone.stop.set())
-    QApplication.instance().aboutToQuit.connect(release_phone_drag)
+    QApplication.instance().aboutToQuit.connect(owner.pointers.close)
 
 
 class Events(QAbstractNativeEventFilter):
@@ -300,6 +270,7 @@ class Session:
     def __init__(self, window, kind, target=None):
         self.kind = kind
         self.target = target
+        self.clipboard_revision = clipboard_revision() if target else None
         self.changed = False
         self.delivering = False
         self.model_id = window.model_id
@@ -360,6 +331,7 @@ class Main(QWidget):
     def __init__(self, folder=HOME, test=False):
         super().__init__()
         self.test = test
+        self.pointers = None
         self.setObjectName("root")
         self.setWindowTitle(WINDOW_TITLE)
         self.setWindowIcon(QIcon(logo()))
@@ -844,7 +816,13 @@ class Main(QWidget):
         self.update_diagnostics()
 
     def paste_key(self):
-        value = QApplication.clipboard().text().strip()
+        original = self.secret.text()
+        clipboard_guard.read_text(lambda value: self.apply_key(value, original))
+
+    def apply_key(self, value, original):
+        if self.shutting or original != self.secret.text():
+            return
+        value = (value or "").strip()
         if not valid_key(value):
             self.show_connection("请先复制完整的阿里云百炼 API Key（以 sk- 开头）。")
             return
@@ -1015,16 +993,17 @@ class Main(QWidget):
             return "idle"
         return "busy" if self.session.stop or self.session.delivering else "listening"
 
-    def receive_phone(self, text, done):
+    def receive_phone(self, text, done, deadline=None):
         if text == {"key": "rightAlt"} and not self.shutting:
             self.handle_hotkey()
             return done("pressed")
         if not self.shutting and isinstance(text, dict) and "pointer" in text:
-            return phone_input(text, done)
+            return phone_input(text, done, guard=self.pointers, deadline=deadline)
         if self.session or self.shutting:
             return done("busy")
         self.watcher.cancel()
-        phone_input(text, done)
+        phone_input(text, done, guard=self.pointers, deadline=deadline,
+                    valid=lambda: not self.shutting and not self.session)
 
     def switch(self, i):
         if i == 4 and self.session:
@@ -1064,8 +1043,9 @@ class Main(QWidget):
     def copy(self, text):
         if not text:
             return
-        QApplication.clipboard().setText(text)
-        self.notice("已复制到剪贴板")
+        clipboard_guard.prepare(text, lambda ticket: self.notice(
+            "已复制到剪贴板" if ticket else "剪贴板暂不可用，请稍后重试"),
+            preserve=False, expected=clipboard_revision())
 
     def latest_record(self):
         clear(self.latest)
@@ -1504,6 +1484,7 @@ class Main(QWidget):
     def finish(self, s, now):
         s.stop = now
         if s.kind == "external":
+            s.clipboard_revision = clipboard_revision()
             s.target = native.focus(dictation=True)
             s.changed = False
         s.close()
@@ -1540,7 +1521,7 @@ class Main(QWidget):
         self.worker_result.emit(s, "done", (raw, note))
 
     def receive(self, s, stage, value):
-        if self.shutting or self.session is not s:
+        if self.shutting or self.session is not s or s.delivering:
             return
         if stage == "done":
             if s.kind != "sample":
@@ -1550,84 +1531,71 @@ class Main(QWidget):
             self.fail(s, value)
 
     def complete(self, s, text, note):
-        if self.session is not s:
+        if self.session is not s or s.delivering or self.shutting:
             return
         s.aborted.set()
         before = time.perf_counter()
-        ok = copied = attempted = False
-        revision = None
         blocked = suspicious(text, s.size) or suspicious(s.raw, s.size)
         if blocked:
-            note = "异常重复或长度，请核对"
-        elif s.kind == "external":
-            s.delivering = True
-            target = None if s.changed or s.overflow else s.target
-            if target:
-                try:
-                    terminal = isinstance(target, native.TerminalTarget)
-                    if native.ready(target) and not (terminal and re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", text)):
-                        prior = field_text(target)
-                        if terminal and prior is None:
-                            pass  # Selection or no reliable cursor. Leave a manual copy.
-                        elif native.classic(target):
-                            attempted = True  # Even a timeout can mean the edit was accepted.
-                            ok = native.insert(text, target) and confirmed(target, prior, text)
-                        else:
-                            original = snapshot_clipboard() if prior is not None else None
-                            revision = copy_result(text)
-                            if revision is not None and native.paste(target, revision):
-                                self.check_paste(s, text, note, before, prior, original, revision)
-                                return
-                except Exception:
-                    # A timeout may mean the editor already accepted the paste.
-                    # Keep a manual copy, never issue a second paste.
-                    pass
-            if not ok:
-                if revision is None:
-                    revision = copy_result(text)
-                copied = revision is not None and revision == clipboard_revision()
-        elif s.kind == "sample" or (self.isActiveWindow() and self.stack.currentIndex() == 0):
-            if s.kind == "sample" and self.pad.toPlainText().strip():
-                self.pad.appendPlainText(text)
-            else:
-                self.pad.insertPlainText(text)
-            ok = True
-        self.record_result(s, text, note, before, ok, copied, blocked, attempted)
+            return self.record_result(s, text, "异常重复或长度，请核对", before, False, False, True)
+        if s.kind != "external":
+            ok = s.kind == "sample" or (self.isActiveWindow() and self.stack.currentIndex() == 0)
+            if ok:
+                if s.kind == "sample" and self.pad.toPlainText().strip():
+                    self.pad.appendPlainText(text)
+                else:
+                    self.pad.insertPlainText(text)
+            return self.record_result(s, text, note, before, ok, False, False)
 
-    def check_paste(self, s, text, note, before, prior, original, revision):
-        # Only retry reading. An editor can process Ctrl+V long after SendInput returns.
-        target = s.target
-        started = time.monotonic()
-        checks = (80, 180, 320, 520, 800, 1200)
+        # Commit the encrypted result before touching an external application.
+        s.delivering = True
+        s.history_id = self.store.record(s.raw, text, s.size, s.asr, max(0, before-s.stop-s.asr),
+                                         before-s.stop, s.source, "已保存，请核对输入框")
+        target = None if s.changed or s.overflow else s.target
+        expected = s.clipboard_revision
 
-        def finish(recipient=None):
-            if self.session is not s:
+        def active():
+            return self.session is s and not self.shutting
+
+        def finish(status, recipient=None, copied=False):
+            if not active():
                 return
             if recipient is not None:
                 s.target = recipient
-                if original is not None:
-                    restore_clipboard(original, revision)
-            self.record_result(s, text, note, before, recipient is not None,
-                               revision == clipboard_revision(), False, attempted=True)
+            self.record_result(s, text, note, before, status == "ok", copied, False,
+                               attempted=status == "unknown")
 
-        def verify(index):
-            if self.session is not s:
-                return
-            recipient = verified_paste(target, prior, text)
-            elapsed = (time.monotonic() - started) * 1000
-            if recipient is not None or index + 1 == len(checks) or elapsed >= checks[-1]:
-                finish(recipient)
-            elif native.focus(dictation=isinstance(target, native.TerminalTarget)) != target:
-                # Stop reading on focus loss, but allow the pending paste to finish.
-                QTimer.singleShot(math.ceil(checks[-1] - elapsed), finish)
-            else:
-                delay = max(0, math.ceil(checks[index + 1] - elapsed))
-                QTimer.singleShot(delay, lambda: verify(index + 1))
+        def manual(attempted=False):
+            def copied(ticket):
+                finish("unknown" if attempted else "manual", copied=bool(
+                    ticket and ticket.revision == clipboard_revision()))
+            if expected != clipboard_revision():
+                return copied(None)
+            clipboard_guard.prepare(text, copied, preserve=False, expected=expected)
 
-        if prior is None:
-            QTimer.singleShot(checks[-1], finish)
-        else:
-            QTimer.singleShot(checks[0], lambda: verify(0))
+        if not target or not native.ready(target):
+            return manual()
+        terminal = isinstance(target, native.TerminalTarget)
+        if terminal and re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", text):
+            return manual()
+        prior = field_text(target)
+        if terminal and prior is None:
+            return manual()
+        try:
+            classic = native.classic(target)
+        except Exception:
+            return manual()
+        if classic:
+            try:
+                if native.insert(text, target) and confirmed(target, prior, text):
+                    return finish("ok", target)
+            except Exception:
+                pass  # A timed-out EM_REPLACESEL might have succeeded.
+            return manual(attempted=True)
+        if clipboard_revision() != expected:
+            return finish("busy")
+        deliver_text(target, text, prior, finish, valid=active,
+                     deadline=time.monotonic()+2.5, expected=expected)
 
     def record_result(self, s, text, note, before, ok, copied, blocked, attempted=False):
         total = time.perf_counter() - s.stop
@@ -1657,16 +1625,11 @@ class Main(QWidget):
                 ],
             )
         )
-        self.store.record(
-            s.raw,
-            text,
-            s.size,
-            s.asr,
-            max(0, before - s.stop - s.asr),
-            total,
-            s.source,
-            details,
-        )
+        if hasattr(s, "history_id"):
+            self.store.finish_record(s.history_id, total, details)
+        else:
+            self.store.record(s.raw, text, s.size, s.asr, max(0, before-s.stop-s.asr),
+                              total, s.source, details)
         self.feedback.setText(
             f"{s.source}    识别 {s.asr:.2f} 秒    共 {total:.2f} 秒   "
             + details
@@ -1727,11 +1690,26 @@ class Main(QWidget):
         else:
             self.quit()
 
+    def stop_inputs(self):
+        if self.shutting:
+            return
+        self.shutting = True
+        if hasattr(self, "phone"):
+            self.phone.stop.set()
+        self.tray.hide()
+        if hasattr(self, "floating_mic"):
+            self.floating_mic.hide()
+        self.bar.hide()
+        if self.pointers is not None:
+            self.pointers.close()
+        key_guard.shutdown()
+        clipboard_guard.shutdown()
+
     def quit(self):
+        self.stop_inputs()
         self.reset_probe()
         self.stop_mic_test()
         self.test_timer.stop()
-        self.shutting = True
         self.watcher.cancel()
         self.suggestion.hide()
         self.monitor.stop()
@@ -1739,8 +1717,6 @@ class Main(QWidget):
         native.escape(False)
         if self.session:
             self.session.cancel()
-        self.tray.hide()
-        self.bar.hide()
         QApplication.instance().removeNativeEventFilter(self.events)
         QApplication.quit()
 
@@ -1765,10 +1741,14 @@ def main():
         tray.setToolTip("Inko · 手机输入（开发版）")
         menu = QMenu()
         from phone import DEV_PROFILE
-        attach_phone(tray, menu, phone_input, DEV_PROFILE)
+        def deliver(value, done, deadline=None):
+            phone_input(value, done, guard=tray.pointers, deadline=deadline)
+        attach_phone(tray, menu, deliver, DEV_PROFILE)
         menu.addAction("退出手机输入", app.quit)
         tray.setContextMenu(menu)
         tray.activated.connect(lambda why: tray.phone.show() if why == QSystemTrayIcon.Trigger else None)
+        app.aboutToQuit.connect(key_guard.shutdown)
+        app.aboutToQuit.connect(clipboard_guard.shutdown)
         tray.show()
         tray.phone.show()
         if "--tray" in sys.argv:
@@ -1791,14 +1771,18 @@ def main():
                 win32gui.PostMessage(hwnd, SHOW_MAIN, 0, 0)
                 break
             time.sleep(0.06)
+        else:
+            ctypes.windll.user32.MessageBoxW(None, "Inko 仍在退出或等待 Windows 释放旧实例。"
+                "请稍后再试。若持续无法打开，请保存工作后注销并重新登录。", "Inko", 0x40)
         return
     app = QApplication(sys.argv)
     app.setApplicationName("Inko")
-    app.setApplicationVersion("0.8.1")
+    app.setApplicationVersion("0.8.2")
     app.setStyle("Fusion")
     app.setStyleSheet(CSS)
     app.setQuitOnLastWindowClosed(False)
     win = Main()
+    app.aboutToQuit.connect(win.stop_inputs)
     if "--tray" in sys.argv and win.stack.currentIndex() != 4 and win.tray.isSystemTrayAvailable():
         win.winId()
     else:

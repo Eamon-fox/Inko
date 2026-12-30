@@ -186,7 +186,7 @@ class Phone(QObject):
                 else:
                     reply.put("practice")
             else:
-                self.deliver(value, reply.put)
+                self.deliver(value, reply.put, deadline=deadline)
         except Exception:
             if reply.empty():
                 reply.put("unknown")

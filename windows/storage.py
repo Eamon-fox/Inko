@@ -59,7 +59,7 @@ class Store:
 
     def record(self, raw, final, secs, asr, ai, total, engine, note):
         with self.db:
-            self.db.execute(
+            row = self.db.execute(
                 "INSERT INTO history(stamp,raw,final,seconds,asr,ai,total,engine,note) VALUES(?,?,?,?,?,?,?,?,?)",
                 (
                     datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -73,6 +73,12 @@ class Store:
                     note,
                 ),
             )
+            return row.lastrowid
+
+    def finish_record(self, item, total, note):
+        # Do not recreate a history item deleted while delivery was pending.
+        with self.db:
+            self.db.execute("UPDATE history SET total=?, note=? WHERE id=?", (total, note, item))
 
     def history(self, query="", limit=100):
         rows = []

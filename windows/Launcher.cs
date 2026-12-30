@@ -5,8 +5,8 @@ using System.Windows.Forms;
 using System.Reflection;
 [assembly: AssemblyTitle("Inko")]
 [assembly: AssemblyProduct("Inko")]
-[assembly: AssemblyVersion("0.8.1.0")]
-[assembly: AssemblyFileVersion("0.8.1.0")]
+[assembly: AssemblyVersion("0.8.2.0")]
+[assembly: AssemblyFileVersion("0.8.2.0")]
 class Launcher {
     [STAThread]
     static int Main(string[] args) {

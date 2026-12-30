@@ -14,6 +14,17 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
 class PhoneTests(unittest.TestCase):
+    def setUp(self):
+        def submit(target, action, value, done, **kwargs):
+            if action == "shortcut":
+                return done(app.native.phone_clipboard_key(value, window=target))
+            if action == "key":
+                return done(app.native.phone_key(target, value))
+            raise AssertionError("unexpected live key injection")
+        worker = patch.object(app.key_guard, "submit", submit)
+        worker.start()
+        self.addCleanup(worker.stop)
+
     def test_authentication(self):
         key = os.urandom(32)
         challenge = secrets.token_hex(16)
@@ -55,7 +66,7 @@ class PhoneTests(unittest.TestCase):
         with (patch.object(app.native.win32api, "GetAsyncKeyState", return_value=0) as held,
               patch.object(app.native, "user") as user,
               patch.object(app.native, "focus") as editor,
-              patch.object(app, "snapshot_clipboard") as clipboard):
+              patch.object(app.clipboard_guard, "prepare") as clipboard):
             user.GetForegroundWindow.return_value = 100
             user.SendInput.return_value = 4
             for name, vk in (("copy", 67), ("paste", 86)):
@@ -79,7 +90,7 @@ class PhoneTests(unittest.TestCase):
             for action, keys in (("tasks", [91, 9]), ("desktop", [91, 68]),
                                  ("recentWindow", [18, 9])):
                 user.SendInput.return_value = 2 * len(keys)
-                self.assertEqual(app.phone_input(dict(pointer=action, x=0, y=0), str), "pointer")
+                self.assertEqual(app.native.phone_pointer(action, 0, 0), "pointer")
                 events = user.SendInput.call_args.args[1]
                 self.assertEqual([e.data.ki.key for e in events], keys + keys[::-1])
                 self.assertEqual([e.data.ki.flags & 2 for e in events], [0]*len(keys) + [2]*len(keys))
@@ -98,9 +109,11 @@ class PhoneTests(unittest.TestCase):
         self.assertIsNone(step(ring, [], 4, 1))
 
     def test_drag_timeout(self):
+        from pointer_guard import PointerSession
+        session = PointerSession(app.native.phone_pointer)
         def send(action):
-            return app.phone_input(dict(pointer=action, x=0, y=0), str)
-        with (patch.object(app, "QTimer") as timer, patch.object(app, "_drag_timer", None),
+            return session.handle(dict(pointer=action, x=0, y=0), time.monotonic()+.6)
+        with (patch("pointer_guard.time.monotonic", return_value=1) as clock,
               patch.object(app.native.win32api, "GetAsyncKeyState", return_value=0) as key,
               patch.object(app.native, "user") as user):
             user.SendInput.return_value = 1
@@ -108,7 +121,8 @@ class PhoneTests(unittest.TestCase):
             self.assertEqual(send("down"), "pointer")
             key.side_effect = lambda k: 0x8000 if k == 1 else 0
             self.assertEqual(send("drag"), "pointer")
-            timer.return_value.timeout.connect.call_args.args[0]()
+            clock.return_value = 3
+            session.release(expired_only=True)
             self.assertEqual(send("drag"), "expired")
             self.assertEqual([v.args[1][0].data.mi.flags for v in user.SendInput.call_args_list], [2, 1, 4])
 
@@ -136,7 +150,7 @@ class PhoneTests(unittest.TestCase):
                                           ("right", 0, 0, [8, 16]), ("scroll", 0, -1, [2048])):
                 user.SendInput.reset_mock()
                 user.SendInput.return_value = len(expected)
-                self.assertEqual(app.phone_input(dict(pointer=action, x=x, y=y), str), "pointer")
+                self.assertEqual(native.phone_pointer(action, x, y), "pointer")
                 user.SendInput.assert_called_once()
                 count, events, _ = user.SendInput.call_args.args
                 self.assertEqual(count, len(expected))
@@ -158,7 +172,7 @@ class PhoneTests(unittest.TestCase):
         with (patch.object(native, "focus", return_value=target),
               patch.object(native.win32api, "GetAsyncKeyState", return_value=0) as state,
               patch.object(native, "user") as user,
-              patch.object(app, "copy_result") as copy):
+              patch.object(app.clipboard_guard, "prepare") as copy):
             user.GetForegroundWindow.return_value = 100
             user.SendInput.return_value = 2
             for name, code in (("tab", 9), ("enter", 13), ("backspace", 8), ("left", 37), ("right", 39)):
@@ -202,7 +216,7 @@ class PhoneTests(unittest.TestCase):
             self.assertEqual(press.call_count, 3)
 
     def test_no_focus(self):
-        with patch.object(app.native, "focus", return_value=None), patch.object(app, "copy_result") as copy:
+        with patch.object(app.native, "focus", return_value=None), patch.object(app.clipboard_guard, "prepare") as copy:
             self.assertEqual(app.phone_input("draft", str), "focus")
             copy.assert_not_called()
 
@@ -213,14 +227,18 @@ class PhoneTests(unittest.TestCase):
               patch.object(app.native, "ready", return_value=True),
               patch.object(app.native, "classic", return_value=False),
               patch.object(app, "field_text", return_value=""),
-              patch.object(app, "snapshot_clipboard", return_value=2),
-              patch.object(app, "copy_result", return_value=3) as copy,
-              patch.object(app.native, "paste", return_value=True) as paste,
+              patch.object(app, "clipboard_revision", return_value=3),
+              patch.object(app.clipboard_guard, "prepare", side_effect=lambda text, done, **k:
+                           done(app.clipboard_guard.Ticket(3))) as copy,
+              patch.object(app.key_guard, "submit", side_effect=lambda t,a,v,done,**k:done("pressed")) as paste,
               patch.object(app, "verified_paste", side_effect=[None, 1]),
-              patch.object(app, "restore_clipboard") as restore,
+              patch.object(app.clipboard_guard, "restore", side_effect=lambda ticket, done: done(True)) as restore,
               patch.object(app.QTimer, "singleShot", lambda _, callback: callback())):
             app.phone_input(text, result.append)
-            copy.assert_called_once_with(text)
-            paste.assert_called_once_with(1, 3)
-            restore.assert_called_once_with(2, 3)
+            copy.assert_called_once()
+            self.assertEqual(copy.call_args.args[0],text)
+            paste.assert_called_once()
+            self.assertEqual(paste.call_args.args[:3],(1,"paste",3))
+            restore.assert_called_once()
+            self.assertEqual(restore.call_args.args[0].revision,3)
             self.assertEqual(result, ["ok"])

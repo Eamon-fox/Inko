@@ -60,31 +60,26 @@ with ExitStack() as ctx:
         win.complete(s,text,'')
         QTest.qWait(300)
         assert not win.session
-    original=app.snapshot_clipboard()
-    assert original is not None
     start=app.clipboard_revision()
     marker="本机测试 · 52"
     fallback="切换后复制 · 52"
-    try:
-        select(first)
-        with patch.object(app.native,'focus',side_effect=AssertionError("early focus")):
-            toggle()
-        select(second)
+    select(first)
+    with patch.object(app.native,'focus',side_effect=AssertionError("early focus")):
         toggle()
-        assert win.session.target[0]==second and not win.session.changed
-        finish(marker)
-        assert w.GetWindowText(first)=="" and w.GetWindowText(second)==marker
-        assert app.clipboard_revision()==start
-        print("before stop: second field only, clipboard unchanged")
-        toggle()
-        toggle()
-        select(first)
+    select(second)
+    toggle()
+    assert win.session.target[0]==second and not win.session.changed
+    finish(marker)
+    assert w.GetWindowText(first)=="" and w.GetWindowText(second)==marker
+    assert app.clipboard_revision()==start
+    print("before stop: second field only, clipboard unchanged")
+    toggle()
+    toggle()
+    select(first)
+    with patch.object(app.clipboard_guard, "prepare", side_effect=lambda text,done,**kw:done(None)) as copy:
         finish(fallback)
-        assert w.GetWindowText(first)=="" and w.GetWindowText(second)==marker
-        assert qt.clipboard().text()==fallback
-        print("after stop: neither field altered; Ctrl+V available")
-        assert len(win.store.history())==2
-    finally:
-        if qt.clipboard().ownsClipboard() and qt.clipboard().text() in (marker,fallback):
-            app.restore_clipboard(original,app.clipboard_revision())
-            QTest.qWait(120)
+        assert copy.call_args.args[0]==fallback
+        assert not copy.call_args.kwargs["preserve"]
+    assert w.GetWindowText(first)=="" and w.GetWindowText(second)==marker
+    assert len(win.store.history())==2
+    print("after stop: neither field altered; manual copy requested")

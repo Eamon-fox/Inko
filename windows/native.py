@@ -2,6 +2,7 @@
 
 import ctypes as c
 import threading
+import time
 from ctypes import wintypes as wt
 import win32gui, win32api, win32con
 import comtypes.client
@@ -10,6 +11,7 @@ uia = comtypes.client.GetModule("UIAutomationCore.dll")
 automation = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
 user = c.windll.user32
 user.GetForegroundWindow.restype = wt.HWND
+user.GetClipboardSequenceNumber.restype = wt.DWORD
 
 
 class GUI(c.Structure):
@@ -163,7 +165,7 @@ PHONE_GESTURES = {
     "recentWindow": (18, 9),
 }
 
-# Owned by the phone receiver's UI thread. Z-order seeds the ring only once.
+# Owned by the pointer process. Z-order seeds the ring only once.
 _window_ring = []
 
 
@@ -200,7 +202,7 @@ def _window_step(ring, visible, current, step):
     return ring[(ring.index(current) + step) % len(ring)]
 
 
-def cycle_phone_window(step):
+def cycle_phone_window(step, deadline=None):
     if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 16, 17, 18, 91, 92)):
         return "busy"
     current = user.GetForegroundWindow()
@@ -210,25 +212,31 @@ def cycle_phone_window(step):
     target = _window_step(_window_ring, visible, current, step)
     if not target or current == target:
         return "pointer"
+    if deadline is not None and time.monotonic() >= deadline:
+        return "expired"
     if win32gui.IsIconic(target):
         user.ShowWindowAsync(wt.HWND(target), win32con.SW_RESTORE)
+    if deadline is not None and time.monotonic() >= deadline:
+        return "unknown"
     if not user.SetForegroundWindow(wt.HWND(target)):
         # Windows may deny foreground activation until it receives an Alt press.
-        if phone_gesture((18,)) != "pointer" or not user.SetForegroundWindow(wt.HWND(target)):
+        if (phone_gesture((18,), deadline=deadline) != "pointer"
+                or (deadline is not None and time.monotonic() >= deadline)
+                or not user.SetForegroundWindow(wt.HWND(target))):
             return "unknown"
     return "pointer"
 
 
-def phone_clipboard_key(name):
+def phone_clipboard_key(name, window=None, deadline=None):
     key = {"copy": ord("C"), "paste": ord("V")}.get(name)
-    window = user.GetForegroundWindow()
+    window = window or user.GetForegroundWindow()
     if not key or not window:
         return "focus"
-    result = phone_gesture((win32con.VK_CONTROL, key), window)
+    result = phone_gesture((win32con.VK_CONTROL, key), window, deadline=deadline)
     return "pressed" if result == "pointer" else result
 
 
-def phone_gesture(keys, window=None):
+def phone_gesture(keys, window=None, deadline=None):
     if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 16, 17, 18, 91, 92, keys[-1])):
         return "busy"
     count = len(keys)
@@ -241,6 +249,8 @@ def phone_gesture(keys, window=None):
         events[i].data.ki = KI(key, 0, flags, 0, 0)
     if window is not None and user.GetForegroundWindow() != window:
         return "focus"
+    if deadline is not None and time.monotonic() >= deadline:
+        return "expired"
     sent = user.SendInput(len(events), events, c.sizeof(Input))
     if 0 < sent < len(events):
         held = min(sent, len(events) - sent)
@@ -249,12 +259,12 @@ def phone_gesture(keys, window=None):
     return "pointer" if sent == len(events) else "unknown"
 
 
-def phone_pointer(action, x, y):
-    """The UI thread tracks ownership of phone drags and releases on timeout."""
+def phone_pointer(action, x, y, *, deadline=None, arm=None):
+    """Only the isolated pointer helper may inject phone gestures."""
     if action in ("nextWindow", "prevWindow") and x == y == 0:
-        return cycle_phone_window(1 if action == "nextWindow" else -1)
+        return cycle_phone_window(1 if action == "nextWindow" else -1, deadline)
     if action in PHONE_GESTURES and x == y == 0:
-        return phone_gesture(PHONE_GESTURES[action])
+        return phone_gesture(PHONE_GESTURES[action], deadline=deadline)
     if action in ("move", "drag"):
         flags = (win32con.MOUSEEVENTF_MOVE,)
     elif action in ("down", "up") and x == y == 0:
@@ -276,10 +286,18 @@ def phone_pointer(action, x, y):
         event.data.mi = MI(x, y, 0, flag, 0, 0) if action in ("move", "drag") else MI(
             0, 0, y * 120, flag, 0, 0)
         event.data.mi.extra = PHONE_MOUSE_TAG
-    return "pointer" if user.SendInput(len(flags), events, c.sizeof(Input)) == len(flags) else "unknown"
+    if deadline is not None and time.monotonic() >= deadline:
+        return "expired"
+    if action == "down" and arm is not None and not arm(deadline):
+        return "expired"
+    sent = user.SendInput(len(flags), events, c.sizeof(Input))
+    if sent == 1 and len(flags) == 2:
+        # A partial click accepted only the down event. Never replay the click.
+        user.SendInput(1, (Input * 1)(events[1]), c.sizeof(Input))
+    return "pointer" if sent == len(flags) else "unknown"
 
 
-def phone_key(target, name):
+def phone_key(target, name, deadline=None):
     """One key down/up pair, never a chord, repeat or arbitrary key code."""
     vk = PHONE_KEYS.get(name)
     if not vk or not ready(target) or win32api.GetAsyncKeyState(vk) & 0x8000:
@@ -291,20 +309,47 @@ def phone_key(target, name):
         event.data.ki = KI(vk, 0, flags, 0, 0)
     if user.GetForegroundWindow() != target[0]:
         return "focus"
+    if deadline is not None and time.monotonic() >= deadline:
+        return "expired"
     return "pressed" if user.SendInput(2, events, c.sizeof(Input)) == 2 else "unknown"
 
 
-def paste(target, revision):
+def paste_status(target, revision, deadline):
     """Submit one Ctrl+V in a single SendInput call. Never retry partial delivery."""
     events = (Input * 4)()
     for event, (key, flags) in zip(events, ((17, 0), (86, 0), (86, 2), (17, 2))):
         event.type = 1  # INPUT_KEYBOARD
         event.data.ki = KI(key, 0, flags, 0, 0)
     if not ready(target) or user.GetClipboardSequenceNumber() != revision:
-        return False
+        return "focus"
     if user.GetForegroundWindow() != target[0]:
-        return False
-    return user.SendInput(4, events, c.sizeof(Input)) == 4
+        return "focus"
+    if time.monotonic() >= deadline:
+        return "expired"
+    sent = user.SendInput(4, events, c.sizeof(Input))
+    if 0 < sent < 4:
+        # Release only keys whose down event was accepted. Never repeat V.
+        held = min(sent, 4-sent)
+        user.SendInput(held, (Input * held)(*events[-held:]), c.sizeof(Input))
+    return "pressed" if sent == 4 else "unknown"
+
+
+def unicode_input(target, text, deadline):
+    """Fallback for unavailable clipboard data. No chords, tabs or newlines."""
+    if not text or len(text) > 4096 or not all(ch.isprintable() or ch == " " for ch in text):
+        return "busy"
+    units = memoryview(text.encode("utf-16-le")).cast("H")
+    events = (Input * (2 * len(units)))()
+    for i, unit in enumerate(units):
+        for up in (0, 1):
+            event = events[2*i + up]
+            event.type = 1
+            event.data.ki = KI(0, unit, 4 | (2 * up), 0, 0)
+    if not ready(target) or user.GetForegroundWindow() != target[0]:
+        return "focus"
+    if time.monotonic() >= deadline:
+        return "expired"
+    return "pressed" if user.SendInput(len(events), events, c.sizeof(Input)) == len(events) else "unknown"
 
 
 KEYS = {"右 Alt": 0xA5, "右 Ctrl": 0xA3, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F7": 0x76}

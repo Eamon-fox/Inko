@@ -80,8 +80,6 @@ with ExitStack() as ctx:
             continue
         assert t and t[0] == h
         text = "Inko · 中文 52 English"
-        original = app.snapshot_clipboard()
-        assert original is not None, "could not preserve existing clipboard"
         before = app.field_text(t)
         assert before == ""
         tap()
@@ -91,20 +89,16 @@ with ExitStack() as ctx:
         assert s and s.stop and s.target == t and not s.changed and native.focus() == t
         s.size = 6
         s.raw = text
-        try:
-            with patch.object(native, "paste", wraps=native.paste) as paste:
-                win.complete(s, text, "")
-                spin(1.35)
-                assert not win.session and paste.call_count == 1
-                revision = paste.call_args.args[1]
-                verified = app.verified_paste(t, before, text) is not None
-                out = js("document.activeElement." + ("innerText" if node == "edit" else "value"))
-                print(node, "two Alt taps, paste once", out == text, "readback", verified, flush=True)
-                assert out == text and verified
-                assert app.clipboard_revision() != revision, "clipboard was not restored"
-        finally:
-            if a.clipboard().ownsClipboard() and a.clipboard().text() == text:
-                app.restore_clipboard(original, app.clipboard_revision())
-                spin(.15)
+        with patch.object(app.key_guard, "submit", wraps=app.key_guard.submit) as paste:
+            win.complete(s, text, "")
+            spin(4.8)
+            assert not win.session and paste.call_count == 1
+            assert paste.call_args.args[1] == "paste"
+            revision = paste.call_args.args[2]
+            verified = app.verified_paste(t, before, text) is not None
+            out = js("document.activeElement." + ("innerText" if node == "edit" else "value"))
+            print(node, "two Alt taps, paste once", out == text, "readback", verified, flush=True)
+            assert out == text and verified
+            assert app.clipboard_revision() != revision, "clipboard was not restored"
     v.close()
 print("web test passed")

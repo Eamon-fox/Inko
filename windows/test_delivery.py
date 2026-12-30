@@ -6,7 +6,7 @@ import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 import app
 from PySide6.QtTest import QTest
 
@@ -35,11 +35,19 @@ class Delivery(unittest.TestCase):
         ctx.callback(self.win.quit)
         self.target = (101, 102, 103, (7,))
         self.focus = ctx.enter_context(patch.object(app.native, "focus", return_value=self.target))
-        self.copy = ctx.enter_context(patch.object(app, "copy_result", return_value=23))
-        self.paste = ctx.enter_context(patch.object(app.native, "paste", return_value=True))
+        self.copy = Mock(return_value=app.clipboard_guard.Ticket(23))
+        self.paste = Mock()
+        def prepare(text, done, **kwargs):
+            done(self.copy(text))
+        def submit(target, action, value, done, **kwargs):
+            self.assertEqual(action, "paste")
+            self.paste(target, value)
+            done("pressed")
+        ctx.enter_context(patch.object(app.clipboard_guard, "prepare", prepare))
+        ctx.enter_context(patch.object(app.key_guard, "submit", submit))
         self.revision = ctx.enter_context(patch.object(app, "clipboard_revision", return_value=23))
         ctx.enter_context(patch.object(app.native.win32api, "GetAsyncKeyState", return_value=0))
-        ctx.enter_context(patch.object(app, "snapshot_clipboard", return_value=app.QMimeData()))
+        ctx.enter_context(patch.object(app.clipboard_guard, "discard"))
         self.field = ctx.enter_context(patch.object(app, "field_text", return_value=""))
         self.text = "第一段。\n换窗口后继续说。"
 
@@ -81,8 +89,8 @@ class Delivery(unittest.TestCase):
             w.secret.setText("invalid")
             w.connection_btn.click()
             cloud.assert_not_called()
-            qt.clipboard().text.return_value = "  " + draft + "\n"
-            w.key_paste.click()
+            with patch.object(app.clipboard_guard, "read_text", lambda done: done("  " + draft + "\n")):
+                w.key_paste.click()
             self.assertEqual(w.secret.text(), draft)
             w.model_combo.setEditText("Example")
             w.connection_btn.click()
@@ -263,7 +271,7 @@ class Delivery(unittest.TestCase):
     def test_slow_paste_only_rechecks(self):
         s = self.stop()
         self.field.side_effect = ["", "", self.text]
-        with patch.object(app, "restore_clipboard") as restore:
+        with patch.object(app.clipboard_guard, "restore", side_effect=lambda ticket, done: done(True)) as restore:
             self.win.complete(s, self.text, "")
             QTest.qWait(300)
             restore.assert_called_once()
@@ -273,7 +281,7 @@ class Delivery(unittest.TestCase):
         s = self.stop()
         self.assertEqual(s.target, self.target)
         self.field.side_effect = ["", self.text]
-        with patch.object(app, "restore_clipboard") as restore:
+        with patch.object(app.clipboard_guard, "restore", side_effect=lambda ticket, done: done(True)) as restore:
             self.win.complete(s, self.text, "")
             QTest.qWait(300)
             restore.assert_called_once()
@@ -305,7 +313,7 @@ class Delivery(unittest.TestCase):
         s = self.terminal_stop()
         text = "你好，终端"
         self.field.side_effect = ["你 > ", "你 > " + text]
-        with patch.object(app, "restore_clipboard") as restore, patch.object(self.win.hints, "remember") as learn:
+        with patch.object(app.clipboard_guard, "restore", side_effect=lambda ticket, done: done(True)) as restore, patch.object(self.win.hints, "remember") as learn:
             self.win.complete(s, text, "")
             QTest.qWait(240)
             restore.assert_called_once()
@@ -343,7 +351,7 @@ class Delivery(unittest.TestCase):
         s = self.stop()
         original = self.text + "原文"
         self.field.return_value = original
-        with patch.object(app, "restore_clipboard") as restore, patch.object(self.win, "notice") as notice:
+        with patch.object(app.clipboard_guard, "restore", side_effect=lambda ticket, done: done(True)) as restore, patch.object(self.win, "notice") as notice:
             self.win.complete(s, self.text, "")
             self.field.return_value = original + "?"
             QTest.qWait(500)
@@ -359,7 +367,7 @@ class Delivery(unittest.TestCase):
     def test_no_readback_waits_and_respects_newer_copy(self):
         s = self.stop()
         self.field.return_value = None
-        with patch.object(app, "restore_clipboard") as restore, patch.object(self.win, "notice") as notice:
+        with patch.object(app.clipboard_guard, "restore", side_effect=lambda ticket, done: done(True)) as restore, patch.object(self.win, "notice") as notice:
             self.win.complete(s, self.text, "")
             self.revision.return_value = 24
             QTest.qWait(500)
@@ -374,7 +382,7 @@ class Delivery(unittest.TestCase):
 
     def test_unverified_paste_is_never_repeated(self):
         s = self.stop()
-        with patch.object(app, "restore_clipboard") as restore:
+        with patch.object(app.clipboard_guard, "restore", side_effect=lambda ticket, done: done(True)) as restore:
             self.win.complete(s, self.text, "")
             QTest.qWait(1400)
             restore.assert_not_called()
@@ -392,6 +400,8 @@ class Delivery(unittest.TestCase):
             self.win.complete(s, self.text, "")
             QTest.qWait(300)
             qt.clipboard.assert_not_called()
+            self.copy.assert_not_called()
+            self.paste.assert_not_called()
 
     def test_failed_clipboard_keeps_history(self):
         self.copy.return_value = None

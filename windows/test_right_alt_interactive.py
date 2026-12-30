@@ -72,7 +72,7 @@ def main():
         ctx.enter_context(patch.object(app.sd, "RawInputStream"))
         ctx.enter_context(patch.object(app.sd, "query_devices", return_value=[]))
         ctx.enter_context(patch.object(app, "CloudStream"))
-        ctx.enter_context(patch.object(app, "copy_result", return_value=None))
+        ctx.enter_context(patch.object(app.clipboard_guard, "prepare", side_effect=AssertionError))
         path = ctx.enter_context(tempfile.TemporaryDirectory())
         win = app.Main(Path(path), test=True)
         ctx.callback(win.store.db.close)
