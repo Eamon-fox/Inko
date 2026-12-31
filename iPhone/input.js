@@ -1,6 +1,6 @@
 'use strict';
 const $ = s => document.querySelector(s);
-const box = $('textarea'), state = $('#state'), send = $('#send'), clear = $('#clear');
+const box = $('footer textarea'), state = $('#state'), send = $('#send'), clear = $('#clear');
 const note = $('#note'), pair = $('#pair'), viewport = window.visualViewport;
 const keys = document.querySelectorAll('[data-key]');
 let generating=false, lastAlt=-Infinity;
@@ -19,12 +19,13 @@ function save(name, value) {
   else localStorage.removeItem(prefix+name);
 }
 const main=$('main');
+let editing = document.activeElement===box;
 function size() {
-  const keyboard = innerHeight - viewport.height > 100 && viewport.scale <= 1.05;
-  const typing = keyboard && document.activeElement===box && !main.classList.contains('expanded');
+  // Standalone Safari may resize both viewports together. Focus owns the layout.
+  const typing = editing && !main.classList.contains('expanded');
   if (typing && !main.classList.contains('typing')) stopErase();
   main.classList.toggle('typing',typing);
-  main.classList.toggle('tight',viewport.height<560 || keyboard);
+  main.classList.toggle('tight',viewport.height<560 || typing);
   main.classList.toggle('short',viewport.height<300);
   main.style.setProperty('--offset',viewport.offsetTop+'px');
   main.style.height = viewport.height+'px';
@@ -33,9 +34,9 @@ function size() {
 viewport.addEventListener('resize',size);
 viewport.addEventListener('scroll',size);
 window.addEventListener('resize',size);
-window.addEventListener('pageshow',size);
-box.addEventListener('focus',size);
-box.addEventListener('blur',()=>requestAnimationFrame(size));
+window.addEventListener('pageshow',()=>{editing=document.activeElement===box;size()});
+box.addEventListener('focus',()=>{editing=true;size()});
+box.addEventListener('blur',()=>{editing=false;requestAnimationFrame(size)});
 $('#dismiss').onpointerdown=e=>e.preventDefault();
 $('#dismiss').onclick=()=>{box.blur();size()};
 

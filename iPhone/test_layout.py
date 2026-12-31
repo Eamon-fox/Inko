@@ -32,8 +32,13 @@ with sync_playwright() as pw:
         erase = '[data-key=backspace]'
         assert rect(enter) and rect(erase) and not rect("#dismiss")
         box = q("footer textarea")
+        box.tap()
+        assert not rect(enter) and not rect(erase) and rect("#dismiss")
         box.fill("草稿一\n草稿二")
-        assert rect(enter)
+        # Both heights may change together, or a resize may never arrive.
+        page.set_viewport_size(dict(width=width,height=visible))
+        assert not rect(enter) and not rect(erase) and rect("#dismiss")
+        page.set_viewport_size(dict(width=width,height=height))
         page.evaluate("h=>keyboard(h)",visible)
         assert not rect(enter) and not rect(erase) and rect("#dismiss")
         assert rect("#pad")["height"] >= 30 and rect("#rail")["width"]>=44
@@ -53,6 +58,8 @@ with sync_playwright() as pw:
         q("#expand").tap()
         assert rect(enter) and not rect(erase) and not rect("footer")
         q("#expand").tap()
+        assert not rect(enter) and not rect(erase) and rect("#dismiss")
+        q("#dismiss").tap()
         assert rect(enter) and rect(erase)
     assert not errors,errors
     browser.close()
