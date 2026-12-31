@@ -18,14 +18,26 @@ function save(name, value) {
   if (value) localStorage.setItem(prefix+name,value);
   else localStorage.removeItem(prefix+name);
 }
+const main=$('main');
 function size() {
-  $('main').classList.toggle('tight',viewport.height<560 || innerHeight-viewport.height>120);
-  $('main').style.height = viewport.height+'px';
-  $('main').style.top = viewport.offsetTop+'px';
+  const keyboard = innerHeight - viewport.height > 100 && viewport.scale <= 1.05;
+  const typing = keyboard && document.activeElement===box && !main.classList.contains('expanded');
+  if (typing && !main.classList.contains('typing')) stopErase();
+  main.classList.toggle('typing',typing);
+  main.classList.toggle('tight',viewport.height<560 || keyboard);
+  main.classList.toggle('short',viewport.height<300);
+  main.style.setProperty('--offset',viewport.offsetTop+'px');
+  main.style.height = viewport.height+'px';
+  main.style.top = viewport.offsetTop+'px';
 }
 viewport.addEventListener('resize',size);
 viewport.addEventListener('scroll',size);
-size();
+window.addEventListener('resize',size);
+window.addEventListener('pageshow',size);
+box.addEventListener('focus',size);
+box.addEventListener('blur',()=>requestAnimationFrame(size));
+$('#dismiss').onpointerdown=e=>e.preventDefault();
+$('#dismiss').onclick=()=>{box.blur();size()};
 
 let busy=false, composing=false, online=false, undo='', timer, checking=false;
 let moving=false, motion=[], lastMove=0, gesture=null, generation=0;
@@ -44,6 +56,7 @@ $('#forget9').onclick=async()=>{
 };
 const erase=$('[data-key="backspace"]');
 let hold=null, misses=0;
+size();
 function refresh() {
   send.toggleAttribute('data-empty',!box.value.trim());
   clear.toggleAttribute('data-empty',!(undo || box.value));
@@ -247,7 +260,7 @@ async function transmit(button) {
     const target=await status(key);
     if(!target.challenge) {note.textContent='电脑未连接';return}
     const result=await exchange(key,target,action?{key:action}:{text});
-    note.textContent=({offline:'请打开电脑 Inko',pressed:action==='rightAlt'?'已按右 Alt':'',ok:'已输入',focus:'请点击输入框',busy:'电脑忙',expired:'已超时',long:'请分段输入'})[result] || '请核对电脑';
+    note.textContent=({offline:'请打开电脑 Inko',pressed:action==='rightAlt'?'已按右 Alt':'',ok:'已输入',focus:'请点击输入框',busy:'电脑忙',expired:'已超时',long:'请分段输入'})[result] ?? '请核对电脑';
     if(!action && result==='ok' && box.value===text && !composing) {empty()}
   } catch {note.textContent='请核对电脑'}
   finally {busy=false;refresh();setTimeout(check,400)}
@@ -318,6 +331,7 @@ expand.onclick=()=>{
   expand.setAttribute('aria-pressed',String(large));
   if(large) box.blur();
   else box.focus({preventScroll:true});
+  size();
 };
 for(const button of document.querySelectorAll('[data-gesture]')){
   button.onclick=()=>{settings.close();enqueue(button.dataset.gesture)};
